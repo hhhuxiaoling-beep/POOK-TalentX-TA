@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -502,6 +504,43 @@ def download_csv_button(label: str, df: pd.DataFrame, file_name: str) -> None:
     )
 
 
+def build_resume_zip(df: pd.DataFrame) -> tuple[bytes, int]:
+    buffer = io.BytesIO()
+    count = 0
+    used_names: set[str] = set()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for _, row in df.iterrows():
+            resume_file = str(row.get("简历文件", "")).strip()
+            if not resume_file:
+                continue
+            source_path = ROOT / resume_file
+            if not source_path.exists() or not source_path.is_file():
+                continue
+            candidate_name = safe_filename(str(row.get("姓名", "候选人")))
+            job_name = safe_filename(str(row.get("岗位名称", "岗位")))
+            archive_name = safe_filename(f"{job_name}_{candidate_name}_{source_path.name}")
+            if archive_name in used_names:
+                archive_name = safe_filename(f"{job_name}_{candidate_name}_{count + 1}_{source_path.name}")
+            used_names.add(archive_name)
+            archive.write(source_path, archive_name)
+            count += 1
+    return buffer.getvalue(), count
+
+
+def download_resume_zip_button(label: str, df: pd.DataFrame, file_name: str) -> None:
+    zip_data, file_count = build_resume_zip(df)
+    if file_count == 0:
+        st.button(f"{label}（无可下载简历）", disabled=True, use_container_width=True)
+        return
+    st.download_button(
+        f"{label}（{file_count}份）",
+        data=zip_data,
+        file_name=file_name,
+        mime="application/zip",
+        use_container_width=True,
+    )
+
+
 def render_header() -> None:
     st.markdown(
         """
@@ -805,9 +844,9 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
 
     c4, c5 = st.columns([1, 1])
     with c4:
-        download_csv_button("下载当前筛选结果CSV", filtered, "candidate_evaluation.csv")
+        download_resume_zip_button("下载当前筛选简历ZIP", filtered, "filtered_resumes.zip")
     with c5:
-        download_csv_button("下载全部候选人CSV", candidates, "all_candidates.csv")
+        download_resume_zip_button("下载全部简历ZIP", candidates, "all_resumes.zip")
 
     st.subheader("候选人台账维护")
     job_options = sorted(jobs["岗位名称"].dropna().unique().tolist()) if not jobs.empty else []
