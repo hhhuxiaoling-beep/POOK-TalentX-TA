@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.streamlit/secrets.toml
+.env
+.venv/
+venv/
+data/candidates.csv
+data/resumes/
+data/*.xlsx
+!data/.gitkeep
+.local-test/
+utils/

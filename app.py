@@ -1,0 +1,677 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Iterable
+
+import pandas as pd
+import streamlit as st
+
+try:
+    from docx import Document
+except Exception:  # pragma: no cover - optional dependency at runtime
+    Document = None
+
+try:
+    from pypdf import PdfReader
+except Exception:  # pragma: no cover - optional dependency at runtime
+    PdfReader = None
+
+
+ROOT = Path(__file__).parent
+DATA_DIR = ROOT / "data"
+RESUME_DIR = DATA_DIR / "resumes"
+JOBS_FILE = DATA_DIR / "jobs.csv"
+CANDIDATES_FILE = DATA_DIR / "candidates.csv"
+
+RECOMMEND_LEVELS = ["强烈推荐", "推荐", "待定", "不推荐"]
+PIPELINE_STAGES = ["简历筛选", "初筛通过", "面试中", "Offer", "待入职", "已入职", "淘汰"]
+JOB_STATUS = ["招聘中", "暂停", "已完成"]
+
+JOB_COLUMNS = [
+    "岗位ID",
+    "岗位名称",
+    "招聘负责人",
+    "业务负责人",
+    "部门",
+    "工作地点",
+    "薪资范围",
+    "招聘人数",
+    "优先级",
+    "状态",
+    "JD",
+    "任职要求",
+    "创建时间",
+    "更新时间",
+]
+
+CANDIDATE_COLUMNS = [
+    "候选人ID",
+    "姓名",
+    "岗位ID",
+    "岗位名称",
+    "招聘负责人",
+    "阶段",
+    "来源",
+    "简历文件",
+    "匹配度评分",
+    "推荐结论",
+    "核心优势",
+    "主要风险",
+    "评估摘要",
+    "提取文本",
+    "上传时间",
+    "更新时间",
+]
+
+
+st.set_page_config(page_title="AI招聘管理平台", page_icon="📄", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    .stApp { background: #f6f8fb; }
+    .block-container { padding-top: 1.4rem; }
+    .hero {
+        background: #ffffff;
+        border: 1px solid #d7dee8;
+        border-radius: 8px;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+    }
+    .hero h1 { margin: 0 0 6px; font-size: 28px; color: #172033; }
+    .hero p { margin: 0; color: #5b677a; line-height: 1.7; }
+    .panel {
+        background: #ffffff;
+        border: 1px solid #d7dee8;
+        border-radius: 8px;
+        padding: 16px;
+        margin: 12px 0;
+    }
+    .metric-label { color: #667085; font-size: 13px; font-weight: 700; }
+    .metric-value { color: #172033; font-size: 30px; font-weight: 800; }
+    .score-strong { color: #067647; font-weight: 800; }
+    .score-mid { color: #b54708; font-weight: 800; }
+    .score-low { color: #b42318; font-weight: 800; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def ensure_storage() -> None:
+    DATA_DIR.mkdir(exist_ok=True)
+    RESUME_DIR.mkdir(parents=True, exist_ok=True)
+    if not JOBS_FILE.exists():
+        pd.DataFrame(columns=JOB_COLUMNS).to_csv(JOBS_FILE, index=False, encoding="utf-8-sig")
+    if not CANDIDATES_FILE.exists():
+        pd.DataFrame(columns=CANDIDATE_COLUMNS).to_csv(CANDIDATES_FILE, index=False, encoding="utf-8-sig")
+
+
+def read_csv(path: Path, columns: list[str]) -> pd.DataFrame:
+    ensure_storage()
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype=str).fillna("")
+    for column in columns:
+        if column not in df.columns:
+            df[column] = ""
+    return df[columns]
+
+
+def save_csv(path: Path, df: pd.DataFrame, columns: list[str]) -> None:
+    DATA_DIR.mkdir(exist_ok=True)
+    df = df.copy()
+    for column in columns:
+        if column not in df.columns:
+            df[column] = ""
+    df[columns].to_csv(path, index=False, encoding="utf-8-sig")
+
+
+def load_jobs() -> pd.DataFrame:
+    return read_csv(JOBS_FILE, JOB_COLUMNS)
+
+
+def save_jobs(df: pd.DataFrame) -> None:
+    save_csv(JOBS_FILE, df, JOB_COLUMNS)
+
+
+def load_candidates() -> pd.DataFrame:
+    return read_csv(CANDIDATES_FILE, CANDIDATE_COLUMNS)
+
+
+def save_candidates(df: pd.DataFrame) -> None:
+    save_csv(CANDIDATES_FILE, df, CANDIDATE_COLUMNS)
+
+
+def now_text() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def make_id(prefix: str, *parts: str) -> str:
+    raw = "|".join([prefix, *parts, datetime.now().isoformat(timespec="microseconds")])
+    return f"{prefix}-{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:10]}"
+
+
+def safe_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|]+', "_", name).strip()
+    return cleaned or "resume"
+
+
+def as_int(value: str) -> int:
+    try:
+        return int(float(value))
+    except Exception:
+        return 0
+
+
+def tokenize(text: str) -> set[str]:
+    words = re.findall(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}|[\u4e00-\u9fff]{2,}", text.lower())
+    stop_words = {
+        "岗位",
+        "负责",
+        "能力",
+        "要求",
+        "工作",
+        "项目",
+        "经验",
+        "熟悉",
+        "具备",
+        "相关",
+        "优先",
+        "团队",
+        "招聘",
+        "候选人",
+    }
+    return {word for word in words if word not in stop_words and len(word) > 1}
+
+
+def extract_text_from_pdf(path: Path) -> str:
+    if PdfReader is None:
+        return ""
+    try:
+        reader = PdfReader(str(path))
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception:
+        return ""
+
+
+def extract_text_from_docx(path: Path) -> str:
+    if Document is None:
+        return ""
+    try:
+        doc = Document(str(path))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        table_text = []
+        for table in doc.tables:
+            for row in table.rows:
+                table_text.extend(cell.text for cell in row.cells if cell.text.strip())
+        return "\n".join([*paragraphs, *table_text])
+    except Exception:
+        return ""
+
+
+def extract_resume_text(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        text = extract_text_from_pdf(path)
+    elif suffix == ".docx":
+        text = extract_text_from_docx(path)
+    elif suffix in {".txt", ".md"}:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    else:
+        text = ""
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def extract_candidate_name(text: str, filename: str) -> str:
+    patterns = [
+        r"(?:姓名|候选人|Name)[:：\s]{0,4}([\u4e00-\u9fff]{2,4}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})",
+        r"^([\u4e00-\u9fff]{2,4})\s*(?:男|女|电话|手机|邮箱|求职)",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE | re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    stem = Path(filename).stem
+    stem = re.sub(r"(简历|resume|cv|候选人|应聘|岗位)", "", stem, flags=re.IGNORECASE)
+    stem = re.sub(r"[_\-\d()（）]+", " ", stem).strip()
+    return stem.split()[0] if stem else "待确认"
+
+
+def keyword_hits(text: str, keywords: Iterable[str]) -> list[str]:
+    lower = text.lower()
+    return [kw for kw in keywords if kw.lower() in lower]
+
+
+def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
+    jd_text = "\n".join([str(job.get("JD", "")), str(job.get("任职要求", "")), str(job.get("岗位名称", ""))])
+    resume_tokens = tokenize(text)
+    jd_tokens = tokenize(jd_text)
+    overlap = resume_tokens & jd_tokens
+
+    base_score = 45
+    keyword_score = min(35, int(len(overlap) * 4.5))
+    length_score = min(10, max(0, len(text) // 550))
+    signal_keywords = ["管理", "搭建", "增长", "数据", "销售", "渠道", "招聘", "交付", "python", "sql", "ai", "产品", "运营"]
+    signal_score = min(10, len(keyword_hits(text, signal_keywords)) * 2)
+    score = max(0, min(100, base_score + keyword_score + length_score + signal_score))
+
+    if not text:
+        score = 0
+
+    if score >= 85:
+        recommendation = "强烈推荐"
+    elif score >= 70:
+        recommendation = "推荐"
+    elif score >= 55:
+        recommendation = "待定"
+    else:
+        recommendation = "不推荐"
+
+    strengths = "、".join(sorted(list(overlap))[:8]) or "暂未识别到与JD直接重合的关键词"
+    risks = []
+    if len(text) < 500:
+        risks.append("简历文本较少，建议人工复核或上传可解析的PDF/DOCX")
+    if len(overlap) < 4:
+        risks.append("与JD关键词交集偏少")
+    if "薪" not in text and "salary" not in text.lower():
+        risks.append("薪资期望未识别")
+    risk_text = "；".join(risks) if risks else "未发现明显硬性风险"
+
+    summary = (
+        f"系统根据岗位JD与简历文本进行关键词、经历完整度和岗位信号匹配，"
+        f"识别到 {len(overlap)} 个相关关键词。当前建议为：{recommendation}。"
+    )
+    return {
+        "score": score,
+        "recommendation": recommendation,
+        "strengths": strengths,
+        "risks": risk_text,
+        "summary": summary,
+    }
+
+
+def download_csv_button(label: str, df: pd.DataFrame, file_name: str) -> None:
+    st.download_button(
+        label,
+        data=df.to_csv(index=False, encoding="utf-8-sig"),
+        file_name=file_name,
+        mime="text/csv",
+        use_container_width=True,
+    )
+
+
+def render_header() -> None:
+    st.markdown(
+        """
+        <div class="hero">
+          <h1>AI招聘管理平台</h1>
+          <p>围绕岗位需求、批量简历上传、候选人解析评估和招聘负责人自主管理搭建的一体化工作台。</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_overview(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
+    render_header()
+    active_jobs = jobs[jobs["状态"].eq("招聘中")]
+    hired_count = int(candidates["阶段"].eq("已入职").sum()) if not candidates.empty else 0
+    avg_score = pd.to_numeric(candidates["匹配度评分"], errors="coerce").dropna().mean()
+
+    cols = st.columns(5)
+    metrics = [
+        ("岗位总数", len(jobs), "招聘负责人可自行维护"),
+        ("招聘中", len(active_jobs), "当前开放需求"),
+        ("候选人", len(candidates), "已上传简历记录"),
+        ("平均匹配度", f"{avg_score:.1f}" if pd.notna(avg_score) else "-", "按候选人评分计算"),
+        ("已入职", hired_count, "候选人阶段为已入职"),
+    ]
+    for col, (label, value, note) in zip(cols, metrics):
+        with col:
+            st.markdown(
+                f"""
+                <div class="panel">
+                  <div class="metric-label">{label}</div>
+                  <div class="metric-value">{value}</div>
+                  <div style="color:#667085;font-size:12px;">{note}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    left, right = st.columns([1.2, 1])
+    with left:
+        st.subheader("岗位需求")
+        if jobs.empty:
+            st.info("暂无岗位。请先到“岗位需求管理”创建岗位。")
+        else:
+            show = jobs[["岗位名称", "招聘负责人", "业务负责人", "薪资范围", "招聘人数", "优先级", "状态"]]
+            st.dataframe(show, use_container_width=True, hide_index=True)
+    with right:
+        st.subheader("推荐结果分布")
+        if candidates.empty:
+            st.info("暂无候选人评估。")
+        else:
+            dist = candidates["推荐结论"].value_counts().reindex(RECOMMEND_LEVELS, fill_value=0)
+            st.bar_chart(dist)
+
+
+def render_job_management(jobs: pd.DataFrame) -> None:
+    render_header()
+    st.subheader("新增 / 更新岗位")
+    with st.form("job_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        job_name = c1.text_input("岗位名称", placeholder="例如：高级招聘经理")
+        recruiter = c2.text_input("招聘负责人", placeholder="负责人姓名")
+        owner = c3.text_input("业务负责人", placeholder="需求方负责人")
+
+        c4, c5, c6 = st.columns(3)
+        department = c4.text_input("部门", placeholder="例如：销售中心")
+        location = c5.text_input("工作地点", placeholder="例如：上海 / 北京")
+        salary = c6.text_input("薪资范围", placeholder="例如：20-30K * 13")
+
+        c7, c8, c9 = st.columns(3)
+        headcount = c7.number_input("招聘人数", min_value=1, max_value=200, value=1, step=1)
+        priority = c8.selectbox("优先级", ["P0", "P1", "P2", "P3"])
+        status = c9.selectbox("状态", JOB_STATUS)
+
+        jd = st.text_area("岗位JD", height=150, placeholder="填写岗位职责、汇报关系、工作内容等")
+        requirements = st.text_area("任职要求", height=150, placeholder="填写学历、经验、技能、行业背景等要求")
+        submitted = st.form_submit_button("保存岗位", type="primary")
+
+    if submitted:
+        if not job_name.strip() or not recruiter.strip() or not jd.strip():
+            st.warning("岗位名称、招聘负责人和岗位JD为必填项。")
+        else:
+            timestamp = now_text()
+            existing = jobs[jobs["岗位名称"].eq(job_name.strip()) & jobs["招聘负责人"].eq(recruiter.strip())]
+            row = {
+                "岗位ID": existing.iloc[0]["岗位ID"] if not existing.empty else make_id("JOB", job_name, recruiter),
+                "岗位名称": job_name.strip(),
+                "招聘负责人": recruiter.strip(),
+                "业务负责人": owner.strip(),
+                "部门": department.strip(),
+                "工作地点": location.strip(),
+                "薪资范围": salary.strip(),
+                "招聘人数": str(headcount),
+                "优先级": priority,
+                "状态": status,
+                "JD": jd.strip(),
+                "任职要求": requirements.strip(),
+                "创建时间": existing.iloc[0]["创建时间"] if not existing.empty else timestamp,
+                "更新时间": timestamp,
+            }
+            if existing.empty:
+                jobs = pd.concat([jobs, pd.DataFrame([row])], ignore_index=True)
+            else:
+                jobs.loc[existing.index[0], JOB_COLUMNS] = [row[col] for col in JOB_COLUMNS]
+            save_jobs(jobs)
+            st.success("岗位已保存。")
+            st.rerun()
+
+    st.subheader("岗位台账")
+    if jobs.empty:
+        st.info("暂无岗位数据。")
+    else:
+        edited = st.data_editor(
+            jobs,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            column_config={
+                "状态": st.column_config.SelectboxColumn("状态", options=JOB_STATUS),
+                "优先级": st.column_config.SelectboxColumn("优先级", options=["P0", "P1", "P2", "P3"]),
+                "招聘人数": st.column_config.NumberColumn("招聘人数", min_value=1, step=1),
+                "JD": st.column_config.TextColumn("JD", width="large"),
+                "任职要求": st.column_config.TextColumn("任职要求", width="large"),
+            },
+        )
+        c1, c2 = st.columns([1, 1])
+        if c1.button("保存岗位台账修改", type="primary", use_container_width=True):
+            edited["更新时间"] = now_text()
+            save_jobs(edited)
+            st.success("岗位台账已保存。")
+            st.rerun()
+        with c2:
+            download_csv_button("下载岗位台账CSV", jobs, "jobs.csv")
+
+
+def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
+    render_header()
+    st.subheader("按岗位批量上传简历")
+    active_jobs = jobs[jobs["状态"].isin(["招聘中", "暂停"])].copy()
+    if active_jobs.empty:
+        st.info("请先在“岗位需求管理”中创建岗位。")
+        return
+
+    job_labels = active_jobs.apply(lambda r: f"{r['岗位名称']}｜{r['招聘负责人']}｜{r['岗位ID']}", axis=1).tolist()
+    with st.form("resume_upload_form", clear_on_submit=True):
+        c1, c2 = st.columns([2, 1])
+        selected_label = c1.selectbox("选择岗位", job_labels)
+        source = c2.text_input("候选人来源", value="批量上传")
+        uploaded_files = st.file_uploader(
+            "上传简历文件",
+            type=["pdf", "docx", "txt", "md"],
+            accept_multiple_files=True,
+            help="支持 PDF、DOCX、TXT、MD。扫描版PDF可能无法提取文本。",
+        )
+        submitted = st.form_submit_button("上传并生成AI评估", type="primary")
+
+    if submitted:
+        selected_job_id = selected_label.rsplit("｜", 1)[-1]
+        job = active_jobs[active_jobs["岗位ID"].eq(selected_job_id)].iloc[0]
+        if not uploaded_files:
+            st.warning("请至少上传一份简历。")
+            return
+
+        job_dir = RESUME_DIR / safe_filename(str(job["岗位名称"])) / datetime.now().strftime("%Y%m%d")
+        job_dir.mkdir(parents=True, exist_ok=True)
+        new_records = []
+        progress = st.progress(0, text="正在解析简历并生成评估...")
+        for index, file in enumerate(uploaded_files, start=1):
+            saved_name = f"{datetime.now().strftime('%H%M%S')}_{safe_filename(file.name)}"
+            target = job_dir / saved_name
+            target.write_bytes(file.getbuffer())
+
+            text = extract_resume_text(target)
+            candidate_name = extract_candidate_name(text, file.name)
+            result = evaluate_resume(text, job)
+            timestamp = now_text()
+            new_records.append(
+                {
+                    "候选人ID": make_id("CAN", candidate_name, str(job["岗位ID"])),
+                    "姓名": candidate_name,
+                    "岗位ID": job["岗位ID"],
+                    "岗位名称": job["岗位名称"],
+                    "招聘负责人": job["招聘负责人"],
+                    "阶段": "简历筛选",
+                    "来源": source.strip() or "批量上传",
+                    "简历文件": str(target.relative_to(ROOT)),
+                    "匹配度评分": str(result["score"]),
+                    "推荐结论": result["recommendation"],
+                    "核心优势": result["strengths"],
+                    "主要风险": result["risks"],
+                    "评估摘要": result["summary"],
+                    "提取文本": text[:6000],
+                    "上传时间": timestamp,
+                    "更新时间": timestamp,
+                }
+            )
+            progress.progress(index / len(uploaded_files), text=f"已处理 {index}/{len(uploaded_files)}")
+
+        updated = pd.concat([candidates, pd.DataFrame(new_records)], ignore_index=True)
+        save_candidates(updated)
+        st.success(f"已完成 {len(new_records)} 份简历上传与评估。")
+        st.dataframe(
+            pd.DataFrame(new_records)[["姓名", "岗位名称", "匹配度评分", "推荐结论", "核心优势", "主要风险"]],
+            use_container_width=True,
+            hide_index=True,
+        )
+        st.rerun()
+
+    st.subheader("按岗位下载简历")
+    selected_download_label = st.selectbox("选择需要下载简历的岗位", job_labels, key="download_job")
+    selected_download_id = selected_download_label.rsplit("｜", 1)[-1]
+    job_candidates = candidates[candidates["岗位ID"].eq(selected_download_id)].copy()
+    if job_candidates.empty:
+        st.info("该岗位暂无已上传简历。")
+    else:
+        st.dataframe(
+            job_candidates[["姓名", "阶段", "匹配度评分", "推荐结论", "简历文件", "上传时间"]],
+            use_container_width=True,
+            hide_index=True,
+        )
+        archive_path = DATA_DIR / f"resumes_{selected_download_id}.zip"
+        if st.button("打包下载该岗位全部简历", use_container_width=True):
+            temp_dir = DATA_DIR / f"_download_{selected_download_id}"
+            if temp_dir.exists():
+                shutil.rmtree(temp_dir)
+            temp_dir.mkdir(parents=True)
+            for _, row in job_candidates.iterrows():
+                source_path = ROOT / row["简历文件"]
+                if source_path.exists():
+                    target_name = safe_filename(f"{row['姓名']}_{source_path.name}")
+                    shutil.copy2(source_path, temp_dir / target_name)
+            if archive_path.exists():
+                archive_path.unlink()
+            shutil.make_archive(str(archive_path.with_suffix("")), "zip", temp_dir)
+            shutil.rmtree(temp_dir)
+            st.success("简历包已生成，可点击下方按钮下载。")
+        if archive_path.exists():
+            st.download_button(
+                "下载ZIP简历包",
+                data=archive_path.read_bytes(),
+                file_name=archive_path.name,
+                mime="application/zip",
+                use_container_width=True,
+            )
+
+
+def score_style(score: str) -> str:
+    value = as_int(score)
+    if value >= 80:
+        return "score-strong"
+    if value >= 60:
+        return "score-mid"
+    return "score-low"
+
+
+def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
+    render_header()
+    st.subheader("候选人库与评估结果")
+    if candidates.empty:
+        st.info("暂无候选人。请先上传简历。")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    job_filter = c1.selectbox("岗位", ["全部"] + sorted(candidates["岗位名称"].dropna().unique().tolist()))
+    rec_filter = c2.selectbox("推荐结论", ["全部"] + RECOMMEND_LEVELS)
+    stage_filter = c3.selectbox("阶段", ["全部"] + PIPELINE_STAGES)
+
+    filtered = candidates.copy()
+    if job_filter != "全部":
+        filtered = filtered[filtered["岗位名称"].eq(job_filter)]
+    if rec_filter != "全部":
+        filtered = filtered[filtered["推荐结论"].eq(rec_filter)]
+    if stage_filter != "全部":
+        filtered = filtered[filtered["阶段"].eq(stage_filter)]
+
+    st.dataframe(
+        filtered[
+            [
+                "姓名",
+                "岗位名称",
+                "招聘负责人",
+                "阶段",
+                "匹配度评分",
+                "推荐结论",
+                "核心优势",
+                "主要风险",
+                "上传时间",
+            ]
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    c4, c5 = st.columns([1, 1])
+    with c4:
+        download_csv_button("下载当前筛选结果CSV", filtered, "candidate_evaluation.csv")
+    with c5:
+        download_csv_button("下载全部候选人CSV", candidates, "all_candidates.csv")
+
+    st.subheader("候选人台账维护")
+    job_options = sorted(jobs["岗位名称"].dropna().unique().tolist()) if not jobs.empty else []
+    candidate_column_config = {
+        "阶段": st.column_config.SelectboxColumn("阶段", options=PIPELINE_STAGES, required=True),
+        "推荐结论": st.column_config.SelectboxColumn("推荐结论", options=RECOMMEND_LEVELS, required=True),
+        "提取文本": st.column_config.TextColumn("提取文本", width="large"),
+    }
+    if job_options:
+        candidate_column_config["岗位名称"] = st.column_config.SelectboxColumn("岗位名称", options=job_options)
+
+    edited = st.data_editor(
+        candidates,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="dynamic",
+        column_config=candidate_column_config,
+    )
+    if st.button("保存候选人台账修改", type="primary", use_container_width=True):
+        edited["更新时间"] = now_text()
+        save_candidates(edited)
+        st.success("候选人台账已保存。")
+        st.rerun()
+
+    st.subheader("评估详情")
+    if filtered.empty:
+        st.info("当前筛选条件下暂无候选人。")
+        return
+
+    selected_id = st.selectbox(
+        "选择候选人",
+        filtered["候选人ID"].tolist(),
+        format_func=lambda cid: f"{filtered[filtered['候选人ID'].eq(cid)].iloc[0]['姓名']}｜{filtered[filtered['候选人ID'].eq(cid)].iloc[0]['岗位名称']}",
+    )
+    row = filtered[filtered["候选人ID"].eq(selected_id)].iloc[0]
+    st.markdown(
+        f"""
+        <div class="panel">
+          <div><b>{row['姓名']}</b> ｜ {row['岗位名称']} ｜ {row['招聘负责人']}</div>
+          <div class="{score_style(row['匹配度评分'])}" style="font-size:24px;margin-top:8px;">{row['匹配度评分']} 分 ｜ {row['推荐结论']}</div>
+          <p><b>核心优势：</b>{row['核心优势']}</p>
+          <p><b>主要风险：</b>{row['主要风险']}</p>
+          <p><b>评估摘要：</b>{row['评估摘要']}</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.expander("查看提取出的简历文本", expanded=False):
+        st.text(row["提取文本"] or "未能提取文本。")
+
+
+def main() -> None:
+    ensure_storage()
+    jobs = load_jobs()
+    candidates = load_candidates()
+    page = st.sidebar.radio(
+        "功能导航",
+        ["总览", "岗位需求管理", "简历批量上传与评估", "候选人库"],
+    )
+    st.sidebar.caption("数据保存在本地 data 目录，可随时导出 CSV。")
+
+    if page == "总览":
+        render_overview(jobs, candidates)
+    elif page == "岗位需求管理":
+        render_job_management(jobs)
+    elif page == "简历批量上传与评估":
+        render_resume_upload(jobs, candidates)
+    else:
+        render_candidates(candidates, jobs)
+
+
+if __name__ == "__main__":
+    main()
