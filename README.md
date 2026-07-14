@@ -12,10 +12,11 @@
 
 ## 评估口径
 
-当前版本支持两种评估方式：
+当前版本支持三种评估方式：
 
-1. 配置 `OPENAI_API_KEY` 后，优先使用 OpenAI 模型基于 JD 与简历生成结构化评估。
-2. 未配置 Key 或 API 调用失败时，自动使用本地规则评分兜底，保证系统可继续运行。
+1. 配置 `DEEPSEEK_API_KEY` 后，可使用 DeepSeek 模型基于 JD 与简历生成结构化评估。
+2. 配置 `OPENAI_API_KEY` 后，可使用 OpenAI 模型作为主评估或备用评估。
+3. 未配置 Key 或 API 调用失败时，自动使用本地规则评分兜底，保证系统可继续运行。
 
 系统会综合岗位 JD、任职要求、候选人经历、关键技能、硬性要求缺口和风险点计算 0-100 分，并输出：
 
@@ -26,18 +27,23 @@
 - 匹配度评分
 - 推荐结论：强烈推荐 / 推荐 / 待定 / 不推荐
 
-每条候选人记录会显示“评估方式”，用于区分 `OpenAI` 与 `规则评分`。
+每条候选人记录会显示“评估方式”，用于区分 `DeepSeek`、`OpenAI` 与 `规则评分`。
 
 ## Streamlit Cloud Secrets
 
 在 Streamlit Cloud 应用的 `Settings -> Secrets` 中配置：
 
 ```toml
+AI_PROVIDER = "deepseek"
+
+DEEPSEEK_API_KEY = "你的 DeepSeek API Key"
+DEEPSEEK_MODEL = "deepseek-chat"
+
 OPENAI_API_KEY = "你的 OpenAI API Key"
 OPENAI_MODEL = "gpt-4o-mini"
 ```
 
-`OPENAI_MODEL` 可按你的账号可用模型调整；不填写时默认使用 `gpt-4o-mini`。
+`AI_PROVIDER` 可填写 `deepseek` 或 `openai`。DeepSeek 和 OpenAI 任意一个可用即可；如果主供应商失败，系统会自动尝试备用供应商，再回到规则评分。
 
 如果页面仍显示规则评分，请检查：
 

@@ -259,6 +259,12 @@ def get_openai_setting(name: str, default: str = "") -> str:
         secret_candidates.extend(["api_key", "openai_api_key"])
     if name == "OPENAI_MODEL":
         secret_candidates.extend(["model", "openai_model"])
+    if name == "DEEPSEEK_API_KEY":
+        secret_candidates.extend(["deepseek_api_key"])
+    if name == "DEEPSEEK_MODEL":
+        secret_candidates.extend(["deepseek_model"])
+    if name == "AI_PROVIDER":
+        secret_candidates.extend(["ai_provider", "provider"])
 
     try:
         value = ""
@@ -270,17 +276,37 @@ def get_openai_setting(name: str, default: str = "") -> str:
             openai_section = st.secrets["openai"]
             section_key = "api_key" if name == "OPENAI_API_KEY" else "model"
             value = openai_section.get(section_key, "")
+        if not value and "deepseek" in st.secrets:
+            deepseek_section = st.secrets["deepseek"]
+            section_key = "api_key" if name == "DEEPSEEK_API_KEY" else "model"
+            value = deepseek_section.get(section_key, "")
     except Exception:
         value = ""
     return str(value or os.getenv(name, default) or "").strip()
 
 
+def selected_ai_provider() -> str:
+    provider = get_openai_setting("AI_PROVIDER").lower()
+    if provider in {"deepseek", "openai"}:
+        return provider
+    if get_openai_setting("DEEPSEEK_API_KEY"):
+        return "deepseek"
+    if get_openai_setting("OPENAI_API_KEY"):
+        return "openai"
+    return "deepseek"
+
+
 def openai_readiness() -> tuple[bool, str]:
     if OpenAI is None:
         return False, "未安装 openai 依赖，请等待 Streamlit Cloud 重新部署或检查 requirements.txt。"
+    provider = selected_ai_provider()
+    if provider == "deepseek":
+        if not get_openai_setting("DEEPSEEK_API_KEY"):
+            return False, "当前选择 DeepSeek，但未读取到 DEEPSEEK_API_KEY。"
+        return True, f"DeepSeek 已启用，当前模型：{get_openai_setting('DEEPSEEK_MODEL', 'deepseek-chat')}"
     if not get_openai_setting("OPENAI_API_KEY"):
-        return False, "未读取到 OPENAI_API_KEY，请检查 Streamlit Cloud Secrets。"
-    return True, f"已读取 API Key，当前模型：{get_openai_setting('OPENAI_MODEL', 'gpt-4o-mini')}"
+        return False, "当前选择 OpenAI，但未读取到 OPENAI_API_KEY。"
+    return True, f"OpenAI 已启用，当前模型：{get_openai_setting('OPENAI_MODEL', 'gpt-4o-mini')}"
 
 
 def normalize_ai_result(payload: dict[str, object]) -> dict[str, object]:
@@ -302,23 +328,11 @@ def normalize_ai_result(payload: dict[str, object]) -> dict[str, object]:
         "strengths": str(payload.get("strengths", "")).strip() or "AI未返回核心优势",
         "risks": str(payload.get("risks", "")).strip() or "AI未返回主要风险",
         "summary": str(payload.get("summary", "")).strip() or "AI已完成简历与JD匹配评估。",
-        "method": "OpenAI",
+        "method": str(payload.get("method", "AI")).strip() or "AI",
     }
 
 
-def evaluate_resume_with_openai(text: str, job: pd.Series) -> dict[str, object] | None:
-    api_key = get_openai_setting("OPENAI_API_KEY")
-    if OpenAI is None:
-        st.session_state["openai_last_error"] = "未安装 openai 依赖"
-        return None
-    if not api_key:
-        st.session_state["openai_last_error"] = "未读取到 OPENAI_API_KEY"
-        return None
-    if not text:
-        st.session_state["openai_last_error"] = "简历未提取出可评估文本，可能是扫描版PDF或不支持的文件格式"
-        return None
-
-    model = get_openai_setting("OPENAI_MODEL", "gpt-4o-mini")
+def build_resume_evaluation_prompt(text: str, job: pd.Series) -> str:
     jd_text = "\n".join(
         [
             f"岗位名称：{job.get('岗位名称', '')}",
@@ -329,7 +343,7 @@ def evaluate_resume_with_openai(text: str, job: pd.Series) -> dict[str, object] 
         ]
     )
     resume_text = text[:12000]
-    prompt = f"""
+    return f"""
 你是资深招聘评估专家。请基于岗位JD和候选人简历，输出严格JSON，不要输出Markdown。
 
 评分标准：
@@ -353,8 +367,39 @@ JSON字段：
 简历文本：
 {resume_text}
 """
+
+
+def evaluate_resume_with_provider(text: str, job: pd.Series, provider: str) -> dict[str, object] | None:
+    if OpenAI is None:
+        st.session_state["openai_last_error"] = "未安装 openai 依赖"
+        return None
+    if not text:
+        st.session_state["openai_last_error"] = "简历未提取出可评估文本，可能是扫描版PDF或不支持的文件格式"
+        return None
+
+    if provider == "deepseek":
+        api_key = get_openai_setting("DEEPSEEK_API_KEY")
+        model = get_openai_setting("DEEPSEEK_MODEL", "deepseek-chat")
+        base_url = "https://api.deepseek.com"
+        method = "DeepSeek"
+        missing_key_message = "未读取到 DEEPSEEK_API_KEY"
+    else:
+        api_key = get_openai_setting("OPENAI_API_KEY")
+        model = get_openai_setting("OPENAI_MODEL", "gpt-4o-mini")
+        base_url = None
+        method = "OpenAI"
+        missing_key_message = "未读取到 OPENAI_API_KEY"
+
+    if not api_key:
+        st.session_state["openai_last_error"] = missing_key_message
+        return None
+
+    prompt = build_resume_evaluation_prompt(text, job)
     try:
-        client = OpenAI(api_key=api_key)
+        client_kwargs = {"api_key": api_key}
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        client = OpenAI(**client_kwargs)
         response = client.chat.completions.create(
             model=model,
             messages=[
@@ -365,11 +410,29 @@ JSON字段：
             response_format={"type": "json_object"},
         )
         content = response.choices[0].message.content or "{}"
-        return normalize_ai_result(json.loads(content))
+        result = normalize_ai_result(json.loads(content))
+        result["method"] = method
+        return result
     except Exception as exc:
-        st.session_state["openai_last_error"] = str(exc)
-        st.warning(f"OpenAI评估失败，已自动切换到规则评分：{exc}")
+        st.session_state["openai_last_error"] = f"{method}：{exc}"
+        st.warning(f"{method}评估失败，正在尝试备用模型或规则评分：{exc}")
         return None
+
+
+def evaluate_resume_with_ai(text: str, job: pd.Series) -> dict[str, object] | None:
+    primary = selected_ai_provider()
+    fallback = "openai" if primary == "deepseek" else "deepseek"
+    result = evaluate_resume_with_provider(text, job, primary)
+    if result:
+        return result
+    first_error = st.session_state.get("openai_last_error", "")
+    result = evaluate_resume_with_provider(text, job, fallback)
+    if result:
+        result["method"] = f"{result['method']}（备用）"
+        return result
+    second_error = st.session_state.get("openai_last_error", "")
+    st.session_state["openai_last_error"] = "；".join([x for x in [first_error, second_error] if x])
+    return None
 
 
 def evaluate_resume_by_rules(text: str, job: pd.Series, reason: str = "") -> dict[str, object]:
@@ -423,7 +486,7 @@ def evaluate_resume_by_rules(text: str, job: pd.Series, reason: str = "") -> dic
 
 def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
     st.session_state["openai_last_error"] = ""
-    ai_result = evaluate_resume_with_openai(text, job)
+    ai_result = evaluate_resume_with_ai(text, job)
     if ai_result:
         return ai_result
     return evaluate_resume_by_rules(text, job, st.session_state.get("openai_last_error", "OpenAI未启用"))
@@ -580,7 +643,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
     st.subheader("按岗位批量上传简历")
     ready, status_message = openai_readiness()
     if ready:
-        st.success(f"OpenAI评估已启用：{status_message}")
+        st.success(f"AI评估已启用：{status_message}")
     else:
         st.warning(f"当前会使用规则评分：{status_message}")
     active_jobs = jobs[jobs["状态"].isin(["招聘中", "暂停"])].copy()
