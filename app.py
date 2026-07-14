@@ -254,11 +254,33 @@ def keyword_hits(text: str, keywords: Iterable[str]) -> list[str]:
 
 
 def get_openai_setting(name: str, default: str = "") -> str:
+    secret_candidates = [name, name.lower()]
+    if name == "OPENAI_API_KEY":
+        secret_candidates.extend(["api_key", "openai_api_key"])
+    if name == "OPENAI_MODEL":
+        secret_candidates.extend(["model", "openai_model"])
+
     try:
-        value = st.secrets.get(name, "")
+        value = ""
+        for candidate in secret_candidates:
+            value = st.secrets.get(candidate, "")
+            if value:
+                break
+        if not value and "openai" in st.secrets:
+            openai_section = st.secrets["openai"]
+            section_key = "api_key" if name == "OPENAI_API_KEY" else "model"
+            value = openai_section.get(section_key, "")
     except Exception:
         value = ""
     return str(value or os.getenv(name, default) or "").strip()
+
+
+def openai_readiness() -> tuple[bool, str]:
+    if OpenAI is None:
+        return False, "未安装 openai 依赖，请等待 Streamlit Cloud 重新部署或检查 requirements.txt。"
+    if not get_openai_setting("OPENAI_API_KEY"):
+        return False, "未读取到 OPENAI_API_KEY，请检查 Streamlit Cloud Secrets。"
+    return True, f"已读取 API Key，当前模型：{get_openai_setting('OPENAI_MODEL', 'gpt-4o-mini')}"
 
 
 def normalize_ai_result(payload: dict[str, object]) -> dict[str, object]:
@@ -286,7 +308,14 @@ def normalize_ai_result(payload: dict[str, object]) -> dict[str, object]:
 
 def evaluate_resume_with_openai(text: str, job: pd.Series) -> dict[str, object] | None:
     api_key = get_openai_setting("OPENAI_API_KEY")
-    if not api_key or OpenAI is None or not text:
+    if OpenAI is None:
+        st.session_state["openai_last_error"] = "未安装 openai 依赖"
+        return None
+    if not api_key:
+        st.session_state["openai_last_error"] = "未读取到 OPENAI_API_KEY"
+        return None
+    if not text:
+        st.session_state["openai_last_error"] = "简历未提取出可评估文本，可能是扫描版PDF或不支持的文件格式"
         return None
 
     model = get_openai_setting("OPENAI_MODEL", "gpt-4o-mini")
@@ -338,11 +367,12 @@ JSON字段：
         content = response.choices[0].message.content or "{}"
         return normalize_ai_result(json.loads(content))
     except Exception as exc:
+        st.session_state["openai_last_error"] = str(exc)
         st.warning(f"OpenAI评估失败，已自动切换到规则评分：{exc}")
         return None
 
 
-def evaluate_resume_by_rules(text: str, job: pd.Series) -> dict[str, object]:
+def evaluate_resume_by_rules(text: str, job: pd.Series, reason: str = "") -> dict[str, object]:
     jd_text = "\n".join([str(job.get("JD", "")), str(job.get("任职要求", "")), str(job.get("岗位名称", ""))])
     resume_tokens = tokenize(text)
     jd_tokens = tokenize(jd_text)
@@ -387,12 +417,16 @@ def evaluate_resume_by_rules(text: str, job: pd.Series) -> dict[str, object]:
         "strengths": strengths,
         "risks": risk_text,
         "summary": summary,
-        "method": "规则评分",
+        "method": f"规则评分（{reason}）" if reason else "规则评分",
     }
 
 
 def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
-    return evaluate_resume_with_openai(text, job) or evaluate_resume_by_rules(text, job)
+    st.session_state["openai_last_error"] = ""
+    ai_result = evaluate_resume_with_openai(text, job)
+    if ai_result:
+        return ai_result
+    return evaluate_resume_by_rules(text, job, st.session_state.get("openai_last_error", "OpenAI未启用"))
 
 
 def download_csv_button(label: str, df: pd.DataFrame, file_name: str) -> None:
@@ -544,6 +578,11 @@ def render_job_management(jobs: pd.DataFrame) -> None:
 def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
     render_header()
     st.subheader("按岗位批量上传简历")
+    ready, status_message = openai_readiness()
+    if ready:
+        st.success(f"OpenAI评估已启用：{status_message}")
+    else:
+        st.warning(f"当前会使用规则评分：{status_message}")
     active_jobs = jobs[jobs["状态"].isin(["招聘中", "暂停"])].copy()
     if active_jobs.empty:
         st.info("请先在“岗位需求管理”中创建岗位。")

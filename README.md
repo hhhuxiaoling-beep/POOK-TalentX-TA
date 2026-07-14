@@ -39,6 +39,14 @@ OPENAI_MODEL = "gpt-4o-mini"
 
 `OPENAI_MODEL` 可按你的账号可用模型调整；不填写时默认使用 `gpt-4o-mini`。
 
+如果页面仍显示规则评分，请检查：
+
+- Secrets 是否保存后重启应用。
+- Secrets 是否写成上面的 TOML 格式，Key 两边有英文双引号。
+- `requirements.txt` 是否已成功安装 `openai`。
+- 上传的简历是否能提取文本；扫描版 PDF 或图片版简历可能无法进入 AI 评估。
+- 候选人表里的“评估方式”会显示规则评分原因。
+
 ## 本地运行
 
 ```bash
