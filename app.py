@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
 import shutil
 from datetime import datetime
@@ -9,6 +11,11 @@ from typing import Iterable
 
 import pandas as pd
 import streamlit as st
+
+try:
+    from openai import OpenAI
+except Exception:  # pragma: no cover - optional dependency at runtime
+    OpenAI = None
 
 try:
     from docx import Document
@@ -62,6 +69,7 @@ CANDIDATE_COLUMNS = [
     "核心优势",
     "主要风险",
     "评估摘要",
+    "评估方式",
     "提取文本",
     "上传时间",
     "更新时间",
@@ -245,7 +253,96 @@ def keyword_hits(text: str, keywords: Iterable[str]) -> list[str]:
     return [kw for kw in keywords if kw.lower() in lower]
 
 
-def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
+def get_openai_setting(name: str, default: str = "") -> str:
+    try:
+        value = st.secrets.get(name, "")
+    except Exception:
+        value = ""
+    return str(value or os.getenv(name, default) or "").strip()
+
+
+def normalize_ai_result(payload: dict[str, object]) -> dict[str, object]:
+    score = int(float(payload.get("score", 0)))
+    score = max(0, min(100, score))
+    recommendation = str(payload.get("recommendation", "")).strip()
+    if recommendation not in RECOMMEND_LEVELS:
+        if score >= 85:
+            recommendation = "强烈推荐"
+        elif score >= 70:
+            recommendation = "推荐"
+        elif score >= 55:
+            recommendation = "待定"
+        else:
+            recommendation = "不推荐"
+    return {
+        "score": score,
+        "recommendation": recommendation,
+        "strengths": str(payload.get("strengths", "")).strip() or "AI未返回核心优势",
+        "risks": str(payload.get("risks", "")).strip() or "AI未返回主要风险",
+        "summary": str(payload.get("summary", "")).strip() or "AI已完成简历与JD匹配评估。",
+        "method": "OpenAI",
+    }
+
+
+def evaluate_resume_with_openai(text: str, job: pd.Series) -> dict[str, object] | None:
+    api_key = get_openai_setting("OPENAI_API_KEY")
+    if not api_key or OpenAI is None or not text:
+        return None
+
+    model = get_openai_setting("OPENAI_MODEL", "gpt-4o-mini")
+    jd_text = "\n".join(
+        [
+            f"岗位名称：{job.get('岗位名称', '')}",
+            f"招聘负责人：{job.get('招聘负责人', '')}",
+            f"薪资范围：{job.get('薪资范围', '')}",
+            f"岗位JD：{job.get('JD', '')}",
+            f"任职要求：{job.get('任职要求', '')}",
+        ]
+    )
+    resume_text = text[:12000]
+    prompt = f"""
+你是资深招聘评估专家。请基于岗位JD和候选人简历，输出严格JSON，不要输出Markdown。
+
+评分标准：
+- 0-100分，分数要反映候选人与该岗位的真实匹配度。
+- 重点看硬性经验、行业/岗位相关性、职责深度、关键技能、稳定性风险、薪资/地点/年限线索。
+- 不要因为简历写得长就高分；JD硬性要求缺失要明显扣分。
+- 推荐结论只能是：强烈推荐、推荐、待定、不推荐。
+
+JSON字段：
+{{
+  "score": 0-100的整数,
+  "recommendation": "强烈推荐/推荐/待定/不推荐",
+  "strengths": "候选人与JD最匹配的3-5个要点",
+  "risks": "主要风险或需要面试确认的问题",
+  "summary": "100-180字评估摘要，说明为什么给这个分数"
+}}
+
+岗位信息：
+{jd_text}
+
+简历文本：
+{resume_text}
+"""
+    try:
+        client = OpenAI(api_key=api_key)
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "你只输出可解析的JSON对象。"},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.2,
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content or "{}"
+        return normalize_ai_result(json.loads(content))
+    except Exception as exc:
+        st.warning(f"OpenAI评估失败，已自动切换到规则评分：{exc}")
+        return None
+
+
+def evaluate_resume_by_rules(text: str, job: pd.Series) -> dict[str, object]:
     jd_text = "\n".join([str(job.get("JD", "")), str(job.get("任职要求", "")), str(job.get("岗位名称", ""))])
     resume_tokens = tokenize(text)
     jd_tokens = tokenize(jd_text)
@@ -290,7 +387,12 @@ def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
         "strengths": strengths,
         "risks": risk_text,
         "summary": summary,
+        "method": "规则评分",
     }
+
+
+def evaluate_resume(text: str, job: pd.Series) -> dict[str, object]:
+    return evaluate_resume_with_openai(text, job) or evaluate_resume_by_rules(text, job)
 
 
 def download_csv_button(label: str, df: pd.DataFrame, file_name: str) -> None:
@@ -495,6 +597,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
                     "核心优势": result["strengths"],
                     "主要风险": result["risks"],
                     "评估摘要": result["summary"],
+                    "评估方式": result["method"],
                     "提取文本": text[:6000],
                     "上传时间": timestamp,
                     "更新时间": timestamp,
@@ -506,7 +609,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
         save_candidates(updated)
         st.success(f"已完成 {len(new_records)} 份简历上传与评估。")
         st.dataframe(
-            pd.DataFrame(new_records)[["姓名", "岗位名称", "匹配度评分", "推荐结论", "核心优势", "主要风险"]],
+            pd.DataFrame(new_records)[["姓名", "岗位名称", "匹配度评分", "推荐结论", "评估方式", "核心优势", "主要风险"]],
             use_container_width=True,
             hide_index=True,
         )
@@ -588,6 +691,7 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
                 "阶段",
                 "匹配度评分",
                 "推荐结论",
+                "评估方式",
                 "核心优势",
                 "主要风险",
                 "上传时间",
