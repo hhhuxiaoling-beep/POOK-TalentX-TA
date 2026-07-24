@@ -235,7 +235,103 @@ def extract_resume_text(path: Path) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def is_likely_chinese_name(value: str) -> bool:
+    value = value.strip()
+    if not re.fullmatch(r"[\u4e00-\u9fff]{2,4}", value):
+        return False
+    blocked_words = {
+        "上海",
+        "北京",
+        "深圳",
+        "广州",
+        "杭州",
+        "南京",
+        "苏州",
+        "成都",
+        "武汉",
+        "西安",
+        "重庆",
+        "天津",
+        "简历",
+        "候选",
+        "应聘",
+        "岗位",
+        "电商",
+        "结算",
+        "专员",
+        "经理",
+        "主管",
+        "总监",
+        "工程师",
+        "负责人",
+        "顾问",
+        "助理",
+        "实习",
+        "销售",
+        "运营",
+        "客服",
+        "产品",
+        "项目",
+        "经验",
+        "工作",
+        "个人",
+        "求职",
+    }
+    return not any(word in value for word in blocked_words)
+
+
+def extract_chinese_name_from_zone(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+
+    leading_match = re.match(
+        r"^\s*([\u4e00-\u9fff]{2,4})(?=\s*(?:\d+\s*年|[一二三四五六七八九十]+年|岁|[_\-\s,，;；|｜/\\]|$))",
+        value,
+    )
+    if leading_match and is_likely_chinese_name(leading_match.group(1)):
+        return leading_match.group(1)
+
+    for token in re.split(r"[\s_\-—–,，;；|｜/\\]+", value):
+        token = re.sub(r"(简历|resume|cv|候选人|应聘)", "", token, flags=re.IGNORECASE).strip()
+        match = re.match(r"^([\u4e00-\u9fff]{2,4})(?:\d.*|[一二三四五六七八九十]+年.*)?$", token)
+        if match and is_likely_chinese_name(match.group(1)):
+            return match.group(1)
+    return ""
+
+
+def extract_candidate_name_from_filename(filename: str) -> str:
+    stem = Path(filename).stem
+    stem = re.sub(r"\s+", " ", stem).strip()
+    if not stem:
+        return ""
+
+    bracket_parts = re.split(r"[\]】)）}>》」』｝}]+", stem)
+    if len(bracket_parts) > 1:
+        name = extract_chinese_name_from_zone(bracket_parts[-1])
+        if name:
+            return name
+
+    without_brackets = re.sub(
+        r"【[^】]*】|\[[^\]]*\]|（[^）]*）|\([^)]*\)|《[^》]*》|<[^>]*>",
+        " ",
+        stem,
+    )
+    name = extract_chinese_name_from_zone(without_brackets)
+    if name:
+        return name
+
+    english_match = re.search(r"(?:^|[\s_\-])([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})(?=\s|$|[_\-])", stem)
+    if english_match:
+        return english_match.group(1).strip()
+    return ""
+
+
 def extract_candidate_name(text: str, filename: str) -> str:
+    filename_name = extract_candidate_name_from_filename(filename)
+    if filename_name:
+        return filename_name
+
     patterns = [
         r"(?:姓名|候选人|Name)[:：\s]{0,4}([\u4e00-\u9fff]{2,4}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})",
         r"^([\u4e00-\u9fff]{2,4})\s*(?:男|女|电话|手机|邮箱|求职)",
@@ -244,10 +340,7 @@ def extract_candidate_name(text: str, filename: str) -> str:
         match = re.search(pattern, text, flags=re.IGNORECASE | re.MULTILINE)
         if match:
             return match.group(1).strip()
-    stem = Path(filename).stem
-    stem = re.sub(r"(简历|resume|cv|候选人|应聘|岗位)", "", stem, flags=re.IGNORECASE)
-    stem = re.sub(r"[_\-\d()（）]+", " ", stem).strip()
-    return stem.split()[0] if stem else "待确认"
+    return "待确认"
 
 
 def keyword_hits(text: str, keywords: Iterable[str]) -> list[str]:
