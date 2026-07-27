@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import io
 import json
 import mimetypes
@@ -125,29 +126,244 @@ st.set_page_config(page_title="AI招聘管理平台", page_icon="📄", layout="
 st.markdown(
     """
     <style>
-    .stApp { background: #f6f8fb; }
-    .block-container { padding-top: 1.4rem; }
-    .hero {
-        background: #ffffff;
-        border: 1px solid #d7dee8;
-        border-radius: 8px;
-        padding: 18px 20px;
-        margin-bottom: 16px;
+    :root {
+        --app-bg: #f4f7fb;
+        --surface: #ffffff;
+        --surface-soft: #f8fafc;
+        --border: #d8e0ea;
+        --border-strong: #bdc8d6;
+        --text: #172033;
+        --muted: #5c6678;
+        --muted-soft: #7a8699;
+        --accent: #0f766e;
+        --accent-soft: #dff5f0;
+        --blue: #2563eb;
+        --blue-soft: #e8efff;
+        --amber: #b45309;
+        --amber-soft: #fff1d6;
+        --red: #b42318;
+        --red-soft: #ffe5e5;
+        --green: #067647;
+        --green-soft: #dcfce7;
+        --shadow: 0 10px 28px rgba(17, 24, 39, 0.06);
     }
-    .hero h1 { margin: 0 0 6px; font-size: 28px; color: #172033; }
-    .hero p { margin: 0; color: #5b677a; line-height: 1.7; }
+    .stApp { background: var(--app-bg); color: var(--text); }
+    .block-container {
+        padding-top: 1rem;
+        padding-bottom: 2.4rem;
+        max-width: 1280px;
+    }
+    section[data-testid="stSidebar"] {
+        background: #eef3f8;
+        border-right: 1px solid var(--border);
+    }
+    section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+        color: var(--muted);
+    }
+    div[data-testid="stRadio"] label {
+        padding: 6px 0;
+    }
+    div[data-testid="stAlert"] {
+        border-radius: 8px;
+        border: 1px solid var(--border);
+    }
+    div[data-testid="stForm"] {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 18px 18px 8px;
+        box-shadow: var(--shadow);
+    }
+    div[data-testid="stDataFrame"],
+    div[data-testid="stDataEditor"] {
+        border-radius: 8px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+    }
+    .stButton > button,
+    .stDownloadButton > button,
+    div[data-testid="stFormSubmitButton"] button {
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        font-weight: 700;
+    }
+    .stButton > button[kind="primary"],
+    div[data-testid="stFormSubmitButton"] button[kind="primary"] {
+        background: var(--accent);
+        border-color: var(--accent);
+    }
+    h2, h3 {
+        color: var(--text);
+        letter-spacing: 0;
+    }
+    .hero {
+        background: linear-gradient(135deg, #ffffff 0%, #f7fbff 100%);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 18px 20px 16px;
+        margin-bottom: 18px;
+        box-shadow: var(--shadow);
+        position: relative;
+        overflow: hidden;
+    }
+    .hero:before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 5px;
+        background: linear-gradient(180deg, var(--accent), var(--blue));
+    }
+    .hero h1 { margin: 0 0 6px; font-size: 28px; color: var(--text); letter-spacing: 0; }
+    .hero p { margin: 0; color: var(--muted); line-height: 1.7; max-width: 880px; }
+    .hero-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+    }
     .panel {
-        background: #ffffff;
-        border: 1px solid #d7dee8;
+        background: var(--surface);
+        border: 1px solid var(--border);
         border-radius: 8px;
         padding: 16px;
         margin: 12px 0;
+        box-shadow: var(--shadow);
     }
-    .metric-label { color: #667085; font-size: 13px; font-weight: 700; }
-    .metric-value { color: #172033; font-size: 30px; font-weight: 800; }
-    .score-strong { color: #067647; font-weight: 800; }
-    .score-mid { color: #b54708; font-weight: 800; }
-    .score-low { color: #b42318; font-weight: 800; }
+    .flat-panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin: 10px 0 14px;
+    }
+    .section-title {
+        margin: 4px 0 10px;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .section-title h2 {
+        margin: 0;
+        font-size: 21px;
+        font-weight: 800;
+    }
+    .section-title p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.5;
+    }
+    .metric-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 15px;
+        min-height: 118px;
+        box-shadow: var(--shadow);
+    }
+    .metric-label { color: var(--muted); font-size: 13px; font-weight: 700; }
+    .metric-value { color: var(--text); font-size: 30px; line-height: 1.15; font-weight: 850; margin-top: 8px; }
+    .metric-note { color: var(--muted-soft); font-size: 12px; margin-top: 8px; line-height: 1.4; }
+    .badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        align-items: center;
+    }
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        min-height: 24px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 750;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        background: var(--surface-soft);
+        white-space: nowrap;
+    }
+    .badge-green { color: var(--green); background: var(--green-soft); border-color: #bbf7d0; }
+    .badge-blue { color: var(--blue); background: var(--blue-soft); border-color: #c7d2fe; }
+    .badge-amber { color: var(--amber); background: var(--amber-soft); border-color: #fed7aa; }
+    .badge-red { color: var(--red); background: var(--red-soft); border-color: #fecaca; }
+    .badge-gray { color: #475467; background: #eef2f6; border-color: #d0d5dd; }
+    .item-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .list-item {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        padding: 12px 14px;
+    }
+    .list-item-title {
+        font-weight: 800;
+        color: var(--text);
+        margin-bottom: 6px;
+    }
+    .list-item-meta {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    .pipeline-row {
+        display: grid;
+        grid-template-columns: minmax(74px, 112px) 1fr minmax(30px, auto);
+        align-items: center;
+        gap: 10px;
+        margin: 10px 0;
+        color: var(--muted);
+        font-size: 13px;
+    }
+    .pipeline-track {
+        height: 8px;
+        border-radius: 999px;
+        background: #e7edf5;
+        overflow: hidden;
+    }
+    .pipeline-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--accent), var(--blue));
+    }
+    .empty-state {
+        border: 1px dashed var(--border-strong);
+        border-radius: 8px;
+        padding: 18px;
+        color: var(--muted);
+        background: var(--surface-soft);
+        line-height: 1.7;
+    }
+    .candidate-card {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        padding: 16px;
+        box-shadow: var(--shadow);
+    }
+    .candidate-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+    }
+    .candidate-name {
+        font-size: 21px;
+        font-weight: 850;
+        color: var(--text);
+    }
+    .score-strong { color: var(--green); font-weight: 850; }
+    .score-mid { color: var(--amber); font-weight: 850; }
+    .score-low { color: var(--red); font-weight: 850; }
+    .muted { color: var(--muted); }
+    .compact-text { font-size: 13px; line-height: 1.55; color: var(--muted); }
     </style>
     """,
     unsafe_allow_html=True,
@@ -857,125 +1073,339 @@ def download_resume_zip_button(label: str, df: pd.DataFrame, file_name: str) -> 
     )
 
 
-def render_header() -> None:
+def display_text(value: object, fallback: str = "-") -> str:
+    text = clean_db_text(value).strip()
+    return text if text else fallback
+
+
+def h(value: object, fallback: str = "-") -> str:
+    return html.escape(display_text(value, fallback), quote=True)
+
+
+def badge_html(label: object, tone: str = "gray") -> str:
+    return f'<span class="badge badge-{tone}">{h(label)}</span>'
+
+
+def tone_for_status(value: object) -> str:
+    status = display_text(value, "")
+    if status in {"招聘中", "初筛通过", "面试中", "Offer"}:
+        return "blue"
+    if status in {"已完成", "已入职", "强烈推荐", "推荐"}:
+        return "green"
+    if status in {"暂停", "待入职", "待定", "P0", "P1"}:
+        return "amber"
+    if status in {"淘汰", "不推荐"}:
+        return "red"
+    return "gray"
+
+
+def render_header(
+    title: str = "AI招聘管理平台",
+    subtitle: str = "围绕岗位需求、批量简历上传、候选人解析评估和招聘负责人自主管理搭建的一体化工作台。",
+    tags: list[tuple[str, str]] | None = None,
+) -> None:
+    tag_html = ""
+    if tags:
+        tag_html = '<div class="hero-meta">' + "".join(badge_html(label, tone) for label, tone in tags) + "</div>"
     st.markdown(
-        """
+        f"""
         <div class="hero">
-          <h1>AI招聘管理平台</h1>
-          <p>围绕岗位需求、批量简历上传、候选人解析评估和招聘负责人自主管理搭建的一体化工作台。</p>
+          <h1>{h(title)}</h1>
+          <p>{h(subtitle)}</p>
+          {tag_html}
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
+def render_section_title(title: str, caption: str = "", right: str = "") -> None:
+    right_html = f"<div>{right}</div>" if right else ""
+    st.markdown(
+        f"""
+        <div class="section-title">
+          <div>
+            <h2>{h(title)}</h2>
+            <p>{h(caption, "")}</p>
+          </div>
+          {right_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_metric_card(label: str, value: object, note: str) -> None:
+    st.markdown(
+        f"""
+        <div class="metric-card">
+          <div class="metric-label">{h(label)}</div>
+          <div class="metric-value">{h(value)}</div>
+          <div class="metric-note">{h(note)}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_empty_state(message: str) -> None:
+    st.markdown(f'<div class="empty-state">{h(message)}</div>', unsafe_allow_html=True)
+
+
+def render_pipeline(stage_counts: pd.Series) -> None:
+    total = int(stage_counts.sum()) if not stage_counts.empty else 0
+    if total == 0:
+        render_empty_state("暂无候选人阶段数据。")
+        return
+    rows = []
+    for stage in PIPELINE_STAGES:
+        count = int(stage_counts.get(stage, 0))
+        percent = 0 if total == 0 else int(round(count / total * 100))
+        rows.append(
+            f"""
+            <div class="pipeline-row">
+              <div>{h(stage)}</div>
+              <div class="pipeline-track"><div class="pipeline-fill" style="width:{percent}%"></div></div>
+              <div>{count}</div>
+            </div>
+            """
+        )
+    st.markdown("".join(rows), unsafe_allow_html=True)
+
+
+def render_distribution_badges(series: pd.Series, ordered_values: list[str]) -> None:
+    if series.empty:
+        render_empty_state("暂无分布数据。")
+        return
+    tags = []
+    for value in ordered_values:
+        count = int(series.get(value, 0))
+        tags.append(badge_html(f"{value} {count}", tone_for_status(value)))
+    st.markdown(f'<div class="badge-row">{"".join(tags)}</div>', unsafe_allow_html=True)
+
+
+def latest_updated_at(jobs: pd.DataFrame, candidates: pd.DataFrame) -> str:
+    values = []
+    for df, column in [(jobs, "更新时间"), (candidates, "更新时间"), (candidates, "上传时间")]:
+        if not df.empty and column in df.columns:
+            values.extend([str(value) for value in df[column].dropna().tolist() if str(value).strip()])
+    return max(values) if values else "暂无记录"
+
+
+def table_height(df: pd.DataFrame, minimum: int = 260, maximum: int = 520) -> int:
+    return max(minimum, min(maximum, 48 + len(df) * 36))
+
+
+def merge_edited_rows(original: pd.DataFrame, edited: pd.DataFrame, primary_col: str, columns: list[str]) -> pd.DataFrame:
+    merged = original.copy()
+    for column in columns:
+        if column not in merged.columns:
+            merged[column] = ""
+    for _, row in edited.iterrows():
+        primary_value = str(row.get(primary_col, "") or "").strip()
+        if not primary_value:
+            continue
+        row_values = {column: row.get(column, "") for column in columns}
+        matches = merged[primary_col].astype(str).eq(primary_value)
+        if matches.any():
+            for column, value in row_values.items():
+                merged.loc[matches, column] = value
+        else:
+            merged = pd.concat([merged, pd.DataFrame([row_values])], ignore_index=True)
+    return merged[columns].fillna("")
+
+
 def render_overview(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
-    render_header()
-    active_jobs = jobs[jobs["状态"].eq("招聘中")]
+    render_header(
+        tags=[
+            (f"最近更新：{latest_updated_at(jobs, candidates)}", "blue"),
+            (f"岗位 {len(jobs)}", "gray"),
+            (f"候选人 {len(candidates)}", "gray"),
+        ]
+    )
+    active_jobs = jobs[jobs["状态"].eq("招聘中")] if not jobs.empty else jobs
     hired_count = int(candidates["阶段"].eq("已入职").sum()) if not candidates.empty else 0
-    avg_score = pd.to_numeric(candidates["匹配度评分"], errors="coerce").dropna().mean()
+    offer_count = int(candidates["阶段"].isin(["Offer", "待入职"]).sum()) if not candidates.empty else 0
+    score_series = pd.to_numeric(candidates["匹配度评分"], errors="coerce").dropna()
+    avg_score = score_series.mean()
+    high_score_count = int((score_series >= 80).sum()) if not score_series.empty else 0
+    active_headcount = (
+        pd.to_numeric(active_jobs["招聘人数"], errors="coerce").fillna(0).astype(int).sum()
+        if not active_jobs.empty
+        else 0
+    )
 
     cols = st.columns(5)
     metrics = [
-        ("岗位总数", len(jobs), "招聘负责人可自行维护"),
-        ("招聘中", len(active_jobs), "当前开放需求"),
+        ("岗位总数", len(jobs), "当前台账岗位"),
+        ("招聘中", len(active_jobs), f"开放 HC {active_headcount}"),
         ("候选人", len(candidates), "已上传简历记录"),
-        ("平均匹配度", f"{avg_score:.1f}" if pd.notna(avg_score) else "-", "按候选人评分计算"),
-        ("已入职", hired_count, "候选人阶段为已入职"),
+        ("平均匹配度", f"{avg_score:.1f}" if pd.notna(avg_score) else "-", f"80分以上 {high_score_count} 人"),
+        ("入职/Offer", f"{hired_count}/{offer_count}", "已入职 / Offer待入职"),
     ]
     for col, (label, value, note) in zip(cols, metrics):
         with col:
-            st.markdown(
-                f"""
-                <div class="panel">
-                  <div class="metric-label">{label}</div>
-                  <div class="metric-value">{value}</div>
-                  <div style="color:#667085;font-size:12px;">{note}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            render_metric_card(label, value, note)
 
-    left, right = st.columns([1.2, 1])
+    left, right = st.columns([1.15, 0.85])
     with left:
-        st.subheader("岗位需求")
-        if jobs.empty:
-            st.info("暂无岗位。请先到“岗位需求管理”创建岗位。")
-        else:
-            show = jobs[["岗位名称", "招聘负责人", "业务负责人", "薪资范围", "招聘人数", "优先级", "状态"]]
-            st.dataframe(show, use_container_width=True, hide_index=True)
-    with right:
-        st.subheader("推荐结果分布")
+        render_section_title("招聘漏斗", "按候选人当前阶段统计，帮助快速判断流程卡点。")
         if candidates.empty:
-            st.info("暂无候选人评估。")
+            render_empty_state("暂无候选人评估。上传简历后这里会显示阶段漏斗。")
+        else:
+            render_pipeline(candidates["阶段"].value_counts())
+    with right:
+        render_section_title("推荐结果", "按评估结论聚合，方便优先处理高匹配候选人。")
+        if candidates.empty:
+            render_empty_state("暂无推荐结论。")
         else:
             dist = candidates["推荐结论"].value_counts().reindex(RECOMMEND_LEVELS, fill_value=0)
-            st.bar_chart(dist)
+            render_distribution_badges(dist, RECOMMEND_LEVELS)
+            st.bar_chart(dist, height=220)
+
+    render_section_title("近期重点岗位", "优先展示招聘中、高优先级和上传简历较多的岗位。")
+    if jobs.empty:
+        render_empty_state("暂无岗位。请先到“岗位需求管理”创建岗位。")
+    else:
+        focus = jobs.copy()
+        priority_rank = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+        focus["_priority_rank"] = focus["优先级"].map(priority_rank).fillna(9)
+        focus["_status_rank"] = focus["状态"].map({"招聘中": 0, "暂停": 1, "已完成": 2}).fillna(9)
+        focus["_headcount"] = pd.to_numeric(focus["招聘人数"], errors="coerce").fillna(0).astype(int)
+        focus = focus.sort_values(["_status_rank", "_priority_rank", "_headcount"], ascending=[True, True, False]).head(8)
+        candidate_counts = candidates["岗位ID"].value_counts() if not candidates.empty else pd.Series(dtype=int)
+        hired_counts = (
+            candidates[candidates["阶段"].eq("已入职")]["岗位ID"].value_counts()
+            if not candidates.empty
+            else pd.Series(dtype=int)
+        )
+        items = []
+        for _, row in focus.iterrows():
+            job_id = display_text(row.get("岗位ID"), "")
+            candidate_count = int(candidate_counts.get(job_id, 0))
+            hired_for_job = int(hired_counts.get(job_id, 0))
+            badges = "".join(
+                [
+                    badge_html(row.get("状态"), tone_for_status(row.get("状态"))),
+                    badge_html(row.get("优先级"), tone_for_status(row.get("优先级"))),
+                    badge_html(f"HC {display_text(row.get('招聘人数'))}", "gray"),
+                ]
+            )
+            items.append(
+                f"""
+                <div class="list-item">
+                  <div class="list-item-title">{h(row.get("岗位名称"))}</div>
+                  <div class="badge-row">{badges}</div>
+                  <div class="list-item-meta">
+                    招聘负责人：{h(row.get("招聘负责人"))} ｜ 业务负责人：{h(row.get("业务负责人"))} ｜ 地点：{h(row.get("工作地点"))} ｜ 薪资：{h(row.get("薪资范围"))}<br>
+                    已上传简历 {candidate_count} 份 ｜ 已入职 {hired_for_job} 人
+                  </div>
+                </div>
+                """
+            )
+        st.markdown(f'<div class="item-list">{"".join(items)}</div>', unsafe_allow_html=True)
 
 
 def render_job_management(jobs: pd.DataFrame) -> None:
-    render_header()
-    st.subheader("新增 / 更新岗位")
-    with st.form("job_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        job_name = c1.text_input("岗位名称", placeholder="例如：高级招聘经理")
-        recruiter = c2.text_input("招聘负责人", placeholder="负责人姓名")
-        owner = c3.text_input("业务负责人", placeholder="需求方负责人")
+    render_header(
+        "岗位需求管理",
+        "维护岗位需求、招聘优先级、负责人和 JD 信息；这里的改动会进入岗位主台账。",
+        [(f"岗位 {len(jobs)}", "gray"), (f"招聘中 {int(jobs['状态'].eq('招聘中').sum()) if not jobs.empty else 0}", "blue")],
+    )
+    create_tab, ledger_tab = st.tabs(["新增 / 更新岗位", "岗位台账"])
 
-        c4, c5, c6 = st.columns(3)
-        department = c4.text_input("部门", placeholder="例如：销售中心")
-        location = c5.text_input("工作地点", placeholder="例如：上海 / 北京")
-        salary = c6.text_input("薪资范围", placeholder="例如：20-30K * 13")
+    with create_tab:
+        render_section_title("岗位基础信息", "岗位名称、招聘负责人和岗位JD为必填项。")
+        with st.form("job_form", clear_on_submit=True):
+            c1, c2, c3 = st.columns(3)
+            job_name = c1.text_input("岗位名称", placeholder="例如：高级招聘经理")
+            recruiter = c2.text_input("招聘负责人", placeholder="负责人姓名")
+            owner = c3.text_input("业务负责人", placeholder="需求方负责人")
 
-        c7, c8, c9 = st.columns(3)
-        headcount = c7.number_input("招聘人数", min_value=1, max_value=200, value=1, step=1)
-        priority = c8.selectbox("优先级", ["P0", "P1", "P2", "P3"])
-        status = c9.selectbox("状态", JOB_STATUS)
+            c4, c5, c6 = st.columns(3)
+            department = c4.text_input("部门", placeholder="例如：销售中心")
+            location = c5.text_input("工作地点", placeholder="例如：上海 / 北京")
+            salary = c6.text_input("薪资范围", placeholder="例如：20-30K * 13")
 
-        jd = st.text_area("岗位JD", height=150, placeholder="填写岗位职责、汇报关系、工作内容等")
-        requirements = st.text_area("任职要求", height=150, placeholder="填写学历、经验、技能、行业背景等要求")
-        submitted = st.form_submit_button("保存岗位", type="primary")
+            c7, c8, c9 = st.columns(3)
+            headcount = c7.number_input("招聘人数", min_value=1, max_value=200, value=1, step=1)
+            priority = c8.selectbox("优先级", ["P0", "P1", "P2", "P3"])
+            status = c9.selectbox("状态", JOB_STATUS)
 
-    if submitted:
-        if not job_name.strip() or not recruiter.strip() or not jd.strip():
-            st.warning("岗位名称、招聘负责人和岗位JD为必填项。")
-        else:
-            timestamp = now_text()
-            existing = jobs[jobs["岗位名称"].eq(job_name.strip()) & jobs["招聘负责人"].eq(recruiter.strip())]
-            row = {
-                "岗位ID": existing.iloc[0]["岗位ID"] if not existing.empty else make_id("JOB", job_name, recruiter),
-                "岗位名称": job_name.strip(),
-                "招聘负责人": recruiter.strip(),
-                "业务负责人": owner.strip(),
-                "部门": department.strip(),
-                "工作地点": location.strip(),
-                "薪资范围": salary.strip(),
-                "招聘人数": str(headcount),
-                "优先级": priority,
-                "状态": status,
-                "JD": jd.strip(),
-                "任职要求": requirements.strip(),
-                "创建时间": existing.iloc[0]["创建时间"] if not existing.empty else timestamp,
-                "更新时间": timestamp,
-            }
-            if existing.empty:
-                jobs = pd.concat([jobs, pd.DataFrame([row])], ignore_index=True)
+            jd = st.text_area("岗位JD", height=170, placeholder="填写岗位职责、汇报关系、工作内容等")
+            requirements = st.text_area("任职要求", height=130, placeholder="填写学历、经验、技能、行业背景等要求")
+            submitted = st.form_submit_button("保存岗位", type="primary", use_container_width=True)
+
+        if submitted:
+            if not job_name.strip() or not recruiter.strip() or not jd.strip():
+                st.warning("岗位名称、招聘负责人和岗位JD为必填项。")
             else:
-                jobs.loc[existing.index[0], JOB_COLUMNS] = [row[col] for col in JOB_COLUMNS]
-            save_jobs(jobs)
-            st.success("岗位已保存。")
-            st.rerun()
+                timestamp = now_text()
+                existing = jobs[jobs["岗位名称"].eq(job_name.strip()) & jobs["招聘负责人"].eq(recruiter.strip())]
+                row = {
+                    "岗位ID": existing.iloc[0]["岗位ID"] if not existing.empty else make_id("JOB", job_name, recruiter),
+                    "岗位名称": job_name.strip(),
+                    "招聘负责人": recruiter.strip(),
+                    "业务负责人": owner.strip(),
+                    "部门": department.strip(),
+                    "工作地点": location.strip(),
+                    "薪资范围": salary.strip(),
+                    "招聘人数": str(headcount),
+                    "优先级": priority,
+                    "状态": status,
+                    "JD": jd.strip(),
+                    "任职要求": requirements.strip(),
+                    "创建时间": existing.iloc[0]["创建时间"] if not existing.empty else timestamp,
+                    "更新时间": timestamp,
+                }
+                if existing.empty:
+                    jobs = pd.concat([jobs, pd.DataFrame([row])], ignore_index=True)
+                else:
+                    jobs.loc[existing.index[0], JOB_COLUMNS] = [row[col] for col in JOB_COLUMNS]
+                save_jobs(jobs)
+                st.success("岗位已保存。")
+                st.rerun()
 
-    st.subheader("岗位台账")
-    if jobs.empty:
-        st.info("暂无岗位数据。")
-    else:
+    with ledger_tab:
+        render_section_title("岗位台账", "筛选只影响当前视图，保存时按岗位ID合并回完整台账。")
+        if jobs.empty:
+            render_empty_state("暂无岗位数据。")
+            return
+
+        status_counts = jobs["状态"].value_counts().reindex(JOB_STATUS, fill_value=0)
+        render_distribution_badges(status_counts, JOB_STATUS)
+        f1, f2, f3, f4 = st.columns([1, 1, 1, 1.4])
+        status_filter = f1.selectbox("状态", ["全部"] + JOB_STATUS, key="job_status_filter")
+        recruiter_options = sorted([value for value in jobs["招聘负责人"].dropna().unique().tolist() if str(value).strip()])
+        recruiter_filter = f2.selectbox("招聘负责人", ["全部"] + recruiter_options, key="job_recruiter_filter")
+        priority_filter = f3.selectbox("优先级", ["全部", "P0", "P1", "P2", "P3"], key="job_priority_filter")
+        keyword = f4.text_input("关键词", placeholder="岗位 / 负责人 / 地点 / JD", key="job_keyword_filter")
+
+        filtered_jobs = jobs.copy()
+        if status_filter != "全部":
+            filtered_jobs = filtered_jobs[filtered_jobs["状态"].eq(status_filter)]
+        if recruiter_filter != "全部":
+            filtered_jobs = filtered_jobs[filtered_jobs["招聘负责人"].eq(recruiter_filter)]
+        if priority_filter != "全部":
+            filtered_jobs = filtered_jobs[filtered_jobs["优先级"].eq(priority_filter)]
+        if keyword.strip():
+            keyword_lower = keyword.strip().lower()
+            search_cols = ["岗位名称", "招聘负责人", "业务负责人", "部门", "工作地点", "JD", "任职要求"]
+            filtered_jobs = filtered_jobs[
+                filtered_jobs[search_cols]
+                .astype(str)
+                .apply(lambda row: keyword_lower in " ".join(row.tolist()).lower(), axis=1)
+            ]
+
+        st.caption(f"当前视图 {len(filtered_jobs)} 条 / 全部 {len(jobs)} 条")
         edited = st.data_editor(
-            jobs,
+            filtered_jobs[JOB_COLUMNS],
             use_container_width=True,
             hide_index=True,
             num_rows="dynamic",
+            height=table_height(filtered_jobs),
             column_config={
+                "岗位ID": st.column_config.TextColumn("岗位ID", disabled=True),
                 "状态": st.column_config.SelectboxColumn("状态", options=JOB_STATUS),
                 "优先级": st.column_config.SelectboxColumn("优先级", options=["P0", "P1", "P2", "P3"]),
                 "招聘人数": st.column_config.NumberColumn("招聘人数", min_value=1, step=1),
@@ -984,44 +1414,81 @@ def render_job_management(jobs: pd.DataFrame) -> None:
             },
         )
         c1, c2 = st.columns([1, 1])
-        if c1.button("保存岗位台账修改", type="primary", use_container_width=True):
-            edited["更新时间"] = now_text()
-            save_jobs(edited)
-            st.success("岗位台账已保存。")
+        if c1.button("保存当前视图修改", type="primary", use_container_width=True):
+            edited = edited.copy().fillna("")
+            timestamp = now_text()
+            for index, row in edited.iterrows():
+                if not str(row.get("岗位ID", "")).strip() and str(row.get("岗位名称", "")).strip():
+                    edited.loc[index, "岗位ID"] = make_id("JOB", str(row.get("岗位名称", "")), str(row.get("招聘负责人", "")))
+                    edited.loc[index, "创建时间"] = timestamp
+            edited["更新时间"] = timestamp
+            merged = merge_edited_rows(jobs, edited, "岗位ID", JOB_COLUMNS)
+            save_jobs(merged)
+            st.success("当前视图中的岗位修改已保存。")
             st.rerun()
         with c2:
             download_csv_button("下载岗位台账CSV", jobs, "jobs.csv")
 
 
 def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
-    render_header()
-    st.subheader("按岗位批量上传简历")
+    ready, status_message = openai_readiness()
+    render_header(
+        "简历批量上传与评估",
+        "按岗位上传简历，系统会保存原文件、提取文本，并生成匹配度评分和推荐结论。",
+        [("AI评估已启用" if ready else "规则评分兜底", "green" if ready else "amber"), (f"候选人 {len(candidates)}", "gray")],
+    )
+    render_section_title("选择岗位", "先确认岗位信息，再批量上传简历。")
     ready, status_message = openai_readiness()
     if ready:
         st.success(f"AI评估已启用：{status_message}")
     else:
         st.warning(f"当前会使用规则评分：{status_message}")
+
     active_jobs = jobs[jobs["状态"].isin(["招聘中", "暂停"])].copy()
     if active_jobs.empty:
-        st.info("请先在“岗位需求管理”中创建岗位。")
+        render_empty_state("请先在“岗位需求管理”中创建岗位。")
         return
 
     job_labels = active_jobs.apply(lambda r: f"{r['岗位名称']}｜{r['招聘负责人']}｜{r['岗位ID']}", axis=1).tolist()
+    selected_label = st.selectbox("选择岗位", job_labels)
+    selected_job_id = selected_label.rsplit("｜", 1)[-1]
+    job = active_jobs[active_jobs["岗位ID"].eq(selected_job_id)].iloc[0]
+    job_candidate_count = int(candidates["岗位ID"].eq(selected_job_id).sum()) if not candidates.empty else 0
+    job_badges = "".join(
+        [
+            badge_html(job.get("状态"), tone_for_status(job.get("状态"))),
+            badge_html(job.get("优先级"), tone_for_status(job.get("优先级"))),
+            badge_html(f"已上传 {job_candidate_count} 份", "gray"),
+        ]
+    )
+    st.markdown(
+        f"""
+        <div class="flat-panel">
+          <div class="list-item-title">{h(job.get("岗位名称"))}</div>
+          <div class="badge-row">{job_badges}</div>
+          <div class="compact-text">
+            招聘负责人：{h(job.get("招聘负责人"))} ｜ 业务负责人：{h(job.get("业务负责人"))} ｜ 地点：{h(job.get("工作地点"))} ｜ 薪资：{h(job.get("薪资范围"))} ｜ HC：{h(job.get("招聘人数"))}
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.expander("查看岗位JD与任职要求", expanded=False):
+        st.markdown(f"**岗位JD**\n\n{display_text(job.get('JD'), '暂无岗位JD')}")
+        st.markdown(f"**任职要求**\n\n{display_text(job.get('任职要求'), '暂无任职要求')}")
+
+    render_section_title("上传简历", "支持 PDF、DOCX、TXT、MD；扫描版 PDF 可能无法提取文本。")
     with st.form("resume_upload_form", clear_on_submit=True):
-        c1, c2 = st.columns([2, 1])
-        selected_label = c1.selectbox("选择岗位", job_labels)
-        source = c2.text_input("候选人来源", value="批量上传")
+        source = st.text_input("候选人来源", value="批量上传")
         uploaded_files = st.file_uploader(
             "上传简历文件",
             type=["pdf", "docx", "txt", "md"],
             accept_multiple_files=True,
             help="支持 PDF、DOCX、TXT、MD。扫描版PDF可能无法提取文本。",
         )
-        submitted = st.form_submit_button("上传并生成AI评估", type="primary")
+        submitted = st.form_submit_button("上传并生成评估", type="primary", use_container_width=True)
 
     if submitted:
-        selected_job_id = selected_label.rsplit("｜", 1)[-1]
-        job = active_jobs[active_jobs["岗位ID"].eq(selected_job_id)].iloc[0]
         if not uploaded_files:
             st.warning("请至少上传一份简历。")
             return
@@ -1029,6 +1496,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
         job_dir = RESUME_DIR / safe_filename(str(job["岗位名称"])) / datetime.now().strftime("%Y%m%d")
         job_dir.mkdir(parents=True, exist_ok=True)
         new_records = []
+        failed_files = []
         progress = st.progress(0, text="正在解析简历并生成评估...")
         for index, file in enumerate(uploaded_files, start=1):
             saved_name = f"{datetime.now().strftime('%H%M%S')}_{safe_filename(file.name)}"
@@ -1044,7 +1512,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             try:
                 resume_ref = persist_resume_file(file_bytes, file.name, job, candidate_id, target)
             except Exception as exc:
-                st.error(f"{file.name} 简历持久化保存失败，已跳过该候选人：{exc}")
+                failed_files.append(f"{file.name}：{exc}")
                 continue
             new_records.append(
                 {
@@ -1069,31 +1537,54 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             )
             progress.progress(index / len(uploaded_files), text=f"已处理 {index}/{len(uploaded_files)}")
 
+        progress.empty()
+        if failed_files:
+            st.warning("以下文件未成功保存，其他文件不受影响：")
+            st.write("\n".join(failed_files))
+
         if not new_records:
             st.error("本次没有成功保存的候选人记录，请检查 Supabase Storage 配置后重试。")
             return
 
         updated = pd.concat([candidates, pd.DataFrame(new_records)], ignore_index=True)
-        save_candidates(updated)
+        with st.spinner("正在保存候选人记录..."):
+            save_candidates(updated)
         st.success(f"已完成 {len(new_records)} 份简历上传与评估。")
-        st.dataframe(
-            pd.DataFrame(new_records)[["姓名", "岗位名称", "匹配度评分", "推荐结论", "评估方式", "核心优势", "主要风险"]],
-            use_container_width=True,
-            hide_index=True,
-        )
-        st.rerun()
+        result_items = []
+        for record in new_records[:8]:
+            score_class = score_style(str(record.get("匹配度评分", "")))
+            result_items.append(
+                f"""
+                <div class="list-item">
+                  <div class="candidate-head">
+                    <div>
+                      <div class="candidate-name">{h(record.get("姓名"))}</div>
+                      <div class="list-item-meta">{h(record.get("岗位名称"))} ｜ {h(record.get("评估方式"))}</div>
+                    </div>
+                    <div class="{score_class}" style="font-size:22px;">{h(record.get("匹配度评分"))} 分</div>
+                  </div>
+                  <div class="badge-row">{badge_html(record.get("推荐结论"), tone_for_status(record.get("推荐结论")))}</div>
+                  <div class="compact-text">核心优势：{h(record.get("核心优势"))}</div>
+                  <div class="compact-text">主要风险：{h(record.get("主要风险"))}</div>
+                </div>
+                """
+            )
+        st.markdown(f'<div class="item-list">{"".join(result_items)}</div>', unsafe_allow_html=True)
+        if len(new_records) > 8:
+            st.caption(f"已展示前 8 条，本次共保存 {len(new_records)} 条。")
 
-    st.subheader("按岗位下载简历")
+    render_section_title("按岗位下载简历", "从 Supabase Storage 或本地临时目录读取可下载文件。")
     selected_download_label = st.selectbox("选择需要下载简历的岗位", job_labels, key="download_job")
     selected_download_id = selected_download_label.rsplit("｜", 1)[-1]
     job_candidates = candidates[candidates["岗位ID"].eq(selected_download_id)].copy()
     if job_candidates.empty:
-        st.info("该岗位暂无已上传简历。")
+        render_empty_state("该岗位暂无已上传简历。")
     else:
         st.dataframe(
             job_candidates[["姓名", "阶段", "匹配度评分", "推荐结论", "简历文件", "上传时间"]],
             use_container_width=True,
             hide_index=True,
+            height=table_height(job_candidates, minimum=220, maximum=420),
         )
         download_resume_zip_button("下载该岗位全部简历ZIP", job_candidates, f"resumes_{selected_download_id}.zip")
 
@@ -1108,27 +1599,51 @@ def score_style(score: str) -> str:
 
 
 def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
-    render_header()
-    st.subheader("候选人库与评估结果")
+    render_header(
+        "候选人库",
+        "筛选候选人、查看评估详情、维护招聘阶段，并按当前筛选结果打包下载简历。",
+        [(f"候选人 {len(candidates)}", "gray"), (f"岗位 {len(jobs)}", "gray")],
+    )
+    render_section_title("候选人筛选", "按岗位、阶段、推荐结论和匹配分数快速定位候选人。")
     if candidates.empty:
-        st.info("暂无候选人。请先上传简历。")
+        render_empty_state("暂无候选人。请先上传简历。")
         return
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns([1, 1, 1, 1.2])
     job_filter = c1.selectbox("岗位", ["全部"] + sorted(candidates["岗位名称"].dropna().unique().tolist()))
     rec_filter = c2.selectbox("推荐结论", ["全部"] + RECOMMEND_LEVELS)
     stage_filter = c3.selectbox("阶段", ["全部"] + PIPELINE_STAGES)
+    score_range = c4.slider("匹配分数", 0, 100, (0, 100))
 
     filtered = candidates.copy()
+    filtered_scores = pd.to_numeric(filtered["匹配度评分"], errors="coerce").fillna(0).astype(int)
+    filtered = filtered[(filtered_scores >= score_range[0]) & (filtered_scores <= score_range[1])]
     if job_filter != "全部":
         filtered = filtered[filtered["岗位名称"].eq(job_filter)]
     if rec_filter != "全部":
         filtered = filtered[filtered["推荐结论"].eq(rec_filter)]
     if stage_filter != "全部":
         filtered = filtered[filtered["阶段"].eq(stage_filter)]
+    filtered = filtered.copy()
+    filtered["_score"] = pd.to_numeric(filtered["匹配度评分"], errors="coerce").fillna(0).astype(int)
+    filtered = filtered.sort_values("_score", ascending=False)
 
-    st.dataframe(
-        filtered[
+    m1, m2, m3, m4 = st.columns(4)
+    score_mean = filtered["_score"].mean() if not filtered.empty else None
+    with m1:
+        render_metric_card("当前结果", len(filtered), f"全部候选人 {len(candidates)}")
+    with m2:
+        render_metric_card("平均分", f"{score_mean:.1f}" if score_mean is not None and pd.notna(score_mean) else "-", "当前筛选结果")
+    with m3:
+        render_metric_card("推荐及以上", int(filtered["推荐结论"].isin(["强烈推荐", "推荐"]).sum()), "优先推进对象")
+    with m4:
+        render_metric_card("待推进", int(filtered["阶段"].isin(["简历筛选", "初筛通过", "面试中"]).sum()), "仍在流程中")
+
+    render_section_title("候选人列表", "列表按匹配分数从高到低排序。")
+    if filtered.empty:
+        render_empty_state("当前筛选条件下暂无候选人。")
+    else:
+        table = filtered[
             [
                 "姓名",
                 "岗位名称",
@@ -1141,10 +1656,19 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
                 "主要风险",
                 "上传时间",
             ]
-        ],
-        use_container_width=True,
-        hide_index=True,
-    )
+        ].copy()
+        table["匹配度评分"] = pd.to_numeric(table["匹配度评分"], errors="coerce").fillna(0).astype(int)
+        st.dataframe(
+            table,
+            use_container_width=True,
+            hide_index=True,
+            height=table_height(table),
+            column_config={
+                "匹配度评分": st.column_config.ProgressColumn("匹配度评分", min_value=0, max_value=100),
+                "核心优势": st.column_config.TextColumn("核心优势", width="large"),
+                "主要风险": st.column_config.TextColumn("主要风险", width="large"),
+            },
+        )
 
     c4, c5 = st.columns([1, 1])
     with c4:
@@ -1152,54 +1676,77 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
     with c5:
         download_resume_zip_button("下载全部简历ZIP", candidates, "all_resumes.zip")
 
-    st.subheader("候选人台账维护")
-    job_options = sorted(jobs["岗位名称"].dropna().unique().tolist()) if not jobs.empty else []
-    candidate_column_config = {
-        "阶段": st.column_config.SelectboxColumn("阶段", options=PIPELINE_STAGES, required=True),
-        "推荐结论": st.column_config.SelectboxColumn("推荐结论", options=RECOMMEND_LEVELS, required=True),
-        "提取文本": st.column_config.TextColumn("提取文本", width="large"),
-    }
-    if job_options:
-        candidate_column_config["岗位名称"] = st.column_config.SelectboxColumn("岗位名称", options=job_options)
-
-    edited = st.data_editor(
-        candidates,
-        use_container_width=True,
-        hide_index=True,
-        num_rows="dynamic",
-        column_config=candidate_column_config,
-    )
-    if st.button("保存候选人台账修改", type="primary", use_container_width=True):
-        edited["更新时间"] = now_text()
-        save_candidates(edited)
-        st.success("候选人台账已保存。")
-        st.rerun()
-
-    st.subheader("评估详情")
     if filtered.empty:
-        st.info("当前筛选条件下暂无候选人。")
         return
 
+    render_section_title("评估详情", "查看单个候选人的摘要、风险和原始提取文本。")
     selected_id = st.selectbox(
         "选择候选人",
         filtered["候选人ID"].tolist(),
         format_func=lambda cid: f"{filtered[filtered['候选人ID'].eq(cid)].iloc[0]['姓名']}｜{filtered[filtered['候选人ID'].eq(cid)].iloc[0]['岗位名称']}",
     )
     row = filtered[filtered["候选人ID"].eq(selected_id)].iloc[0]
+    badges = "".join(
+        [
+            badge_html(row.get("阶段"), tone_for_status(row.get("阶段"))),
+            badge_html(row.get("推荐结论"), tone_for_status(row.get("推荐结论"))),
+            badge_html(row.get("评估方式"), "gray"),
+        ]
+    )
     st.markdown(
         f"""
-        <div class="panel">
-          <div><b>{row['姓名']}</b> ｜ {row['岗位名称']} ｜ {row['招聘负责人']}</div>
-          <div class="{score_style(row['匹配度评分'])}" style="font-size:24px;margin-top:8px;">{row['匹配度评分']} 分 ｜ {row['推荐结论']}</div>
-          <p><b>核心优势：</b>{row['核心优势']}</p>
-          <p><b>主要风险：</b>{row['主要风险']}</p>
-          <p><b>评估摘要：</b>{row['评估摘要']}</p>
+        <div class="candidate-card">
+          <div class="candidate-head">
+            <div>
+              <div class="candidate-name">{h(row.get("姓名"))}</div>
+              <div class="list-item-meta">{h(row.get("岗位名称"))} ｜ 招聘负责人：{h(row.get("招聘负责人"))} ｜ 来源：{h(row.get("来源"))}</div>
+            </div>
+            <div class="{score_style(row.get("匹配度评分"))}" style="font-size:26px;">{h(row.get("匹配度评分"))} 分</div>
+          </div>
+          <div class="badge-row">{badges}</div>
+          <div class="compact-text" style="margin-top:12px;"><b>核心优势：</b>{h(row.get("核心优势"))}</div>
+          <div class="compact-text"><b>主要风险：</b>{h(row.get("主要风险"))}</div>
+          <div class="compact-text"><b>评估摘要：</b>{h(row.get("评估摘要"))}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    file_bytes, source_name = read_resume_file_bytes(str(row.get("简历文件", "")))
+    if file_bytes:
+        st.download_button(
+            "下载该候选人简历",
+            data=file_bytes,
+            file_name=source_name or f"{display_text(row.get('姓名'), 'candidate')}_resume",
+            mime=mimetypes.guess_type(source_name)[0] or "application/octet-stream",
+            use_container_width=True,
+        )
     with st.expander("查看提取出的简历文本", expanded=False):
         st.text(row["提取文本"] or "未能提取文本。")
+
+    with st.expander("候选人台账维护", expanded=False):
+        job_options = sorted(jobs["岗位名称"].dropna().unique().tolist()) if not jobs.empty else []
+        candidate_column_config = {
+            "阶段": st.column_config.SelectboxColumn("阶段", options=PIPELINE_STAGES, required=True),
+            "推荐结论": st.column_config.SelectboxColumn("推荐结论", options=RECOMMEND_LEVELS, required=True),
+            "匹配度评分": st.column_config.NumberColumn("匹配度评分", min_value=0, max_value=100, step=1),
+            "提取文本": st.column_config.TextColumn("提取文本", width="large"),
+        }
+        if job_options:
+            candidate_column_config["岗位名称"] = st.column_config.SelectboxColumn("岗位名称", options=job_options)
+
+        edited = st.data_editor(
+            candidates,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="dynamic",
+            height=table_height(candidates, minimum=300, maximum=620),
+            column_config=candidate_column_config,
+        )
+        if st.button("保存候选人台账修改", type="primary", use_container_width=True):
+            edited["更新时间"] = now_text()
+            save_candidates(edited)
+            st.success("候选人台账已保存。")
+            st.rerun()
 
 
 def main() -> None:
@@ -1207,14 +1754,18 @@ def main() -> None:
     jobs = load_jobs()
     candidates = load_candidates()
     persisted, storage_message = supabase_status()
+    st.sidebar.markdown("### AI招聘管理平台")
+    st.sidebar.caption("优沃森招聘运营工作台")
     page = st.sidebar.radio(
         "功能导航",
         ["总览", "岗位需求管理", "简历批量上传与评估", "候选人库"],
     )
+    st.sidebar.markdown("---")
     if persisted:
         st.sidebar.success(storage_message)
     else:
         st.sidebar.warning(storage_message)
+    st.sidebar.caption(f"岗位：{len(jobs)} ｜ 候选人：{len(candidates)}")
 
     if page == "总览":
         render_overview(jobs, candidates)
