@@ -228,6 +228,21 @@ def as_int(value: str) -> int:
         return 0
 
 
+UNSUPPORTED_DB_TEXT_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def clean_db_text(value: object) -> str:
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = str(value)
+    return UNSUPPORTED_DB_TEXT_RE.sub("", text)
+
+
 def tokenize(text: str) -> set[str]:
     words = re.findall(r"[A-Za-z][A-Za-z0-9+#.\-]{1,}|[\u4e00-\u9fff]{2,}", text.lower())
     stop_words = {
@@ -504,6 +519,8 @@ def dataframe_to_records(df: pd.DataFrame, column_map: dict[str, str]) -> list[d
             value = row.get(cn_col, "")
             if cn_col in {"招聘人数", "匹配度评分"}:
                 value = as_int(value)
+            else:
+                value = clean_db_text(value)
             record[db_col] = value
         records.append(record)
     return records
