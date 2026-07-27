@@ -1088,7 +1088,8 @@ def badge_html(label: object, tone: str = "gray") -> str:
 
 
 def render_html(content: str) -> None:
-    st.markdown(textwrap.dedent(content).strip(), unsafe_allow_html=True)
+    normalized = "".join(line.strip() for line in textwrap.dedent(content).strip().splitlines())
+    st.markdown(normalized, unsafe_allow_html=True)
 
 
 def tone_for_status(value: object) -> str:
