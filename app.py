@@ -3,9 +3,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import mimetypes
 import os
 import re
-import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +18,11 @@ try:
     from openai import OpenAI
 except Exception:  # pragma: no cover - optional dependency at runtime
     OpenAI = None
+
+try:
+    from supabase import create_client
+except Exception:  # pragma: no cover - optional dependency at runtime
+    create_client = None
 
 try:
     from docx import Document
@@ -76,6 +81,43 @@ CANDIDATE_COLUMNS = [
     "上传时间",
     "更新时间",
 ]
+
+JOB_DB_MAP = {
+    "岗位ID": "job_id",
+    "岗位名称": "job_name",
+    "招聘负责人": "recruiter",
+    "业务负责人": "business_owner",
+    "部门": "department",
+    "工作地点": "location",
+    "薪资范围": "salary_range",
+    "招聘人数": "headcount",
+    "优先级": "priority",
+    "状态": "status",
+    "JD": "jd",
+    "任职要求": "requirements",
+    "创建时间": "created_at",
+    "更新时间": "updated_at",
+}
+
+CANDIDATE_DB_MAP = {
+    "候选人ID": "candidate_id",
+    "姓名": "name",
+    "岗位ID": "job_id",
+    "岗位名称": "job_name",
+    "招聘负责人": "recruiter",
+    "阶段": "stage",
+    "来源": "source",
+    "简历文件": "resume_file",
+    "匹配度评分": "match_score",
+    "推荐结论": "recommendation",
+    "核心优势": "strengths",
+    "主要风险": "risks",
+    "评估摘要": "summary",
+    "评估方式": "evaluation_method",
+    "提取文本": "extracted_text",
+    "上传时间": "uploaded_at",
+    "更新时间": "updated_at",
+}
 
 
 st.set_page_config(page_title="AI招聘管理平台", page_icon="📄", layout="wide")
@@ -140,18 +182,28 @@ def save_csv(path: Path, df: pd.DataFrame, columns: list[str]) -> None:
 
 
 def load_jobs() -> pd.DataFrame:
+    if supabase_configured():
+        return load_supabase_table("jobs", JOB_DB_MAP, JOB_COLUMNS)
     return read_csv(JOBS_FILE, JOB_COLUMNS)
 
 
 def save_jobs(df: pd.DataFrame) -> None:
+    if supabase_configured():
+        replace_supabase_table("jobs", df, JOB_DB_MAP, "job_id")
+        return
     save_csv(JOBS_FILE, df, JOB_COLUMNS)
 
 
 def load_candidates() -> pd.DataFrame:
+    if supabase_configured():
+        return load_supabase_table("candidates", CANDIDATE_DB_MAP, CANDIDATE_COLUMNS)
     return read_csv(CANDIDATES_FILE, CANDIDATE_COLUMNS)
 
 
 def save_candidates(df: pd.DataFrame) -> None:
+    if supabase_configured():
+        replace_supabase_table("candidates", df, CANDIDATE_DB_MAP, "candidate_id")
+        return
     save_csv(CANDIDATES_FILE, df, CANDIDATE_COLUMNS)
 
 
@@ -360,6 +412,14 @@ def get_openai_setting(name: str, default: str = "") -> str:
         secret_candidates.extend(["deepseek_model"])
     if name == "AI_PROVIDER":
         secret_candidates.extend(["ai_provider", "provider"])
+    if name == "SUPABASE_URL":
+        secret_candidates.extend(["supabase_url", "url"])
+    if name == "SUPABASE_SERVICE_ROLE_KEY":
+        secret_candidates.extend(["supabase_service_role_key", "service_role_key"])
+    if name == "SUPABASE_ANON_KEY":
+        secret_candidates.extend(["supabase_anon_key", "anon_key"])
+    if name == "SUPABASE_BUCKET":
+        secret_candidates.extend(["supabase_bucket", "bucket"])
 
     try:
         value = ""
@@ -375,9 +435,155 @@ def get_openai_setting(name: str, default: str = "") -> str:
             deepseek_section = st.secrets["deepseek"]
             section_key = "api_key" if name == "DEEPSEEK_API_KEY" else "model"
             value = deepseek_section.get(section_key, "")
+        if not value and "supabase" in st.secrets:
+            supabase_section = st.secrets["supabase"]
+            section_keys = {
+                "SUPABASE_URL": "url",
+                "SUPABASE_SERVICE_ROLE_KEY": "service_role_key",
+                "SUPABASE_ANON_KEY": "anon_key",
+                "SUPABASE_BUCKET": "bucket",
+            }
+            value = supabase_section.get(section_keys.get(name, ""), "")
     except Exception:
         value = ""
     return str(value or os.getenv(name, default) or "").strip()
+
+
+def supabase_configured() -> bool:
+    return bool(get_openai_setting("SUPABASE_URL") and supabase_key())
+
+
+def supabase_key() -> str:
+    return get_openai_setting("SUPABASE_SERVICE_ROLE_KEY") or get_openai_setting("SUPABASE_ANON_KEY")
+
+
+def supabase_bucket() -> str:
+    return get_openai_setting("SUPABASE_BUCKET", "resumes")
+
+
+@st.cache_resource(show_spinner=False)
+def cached_supabase_client(url: str, key: str):
+    if create_client is None:
+        raise RuntimeError("未安装 supabase 依赖，请检查 requirements.txt 并重新部署。")
+    return create_client(url, key)
+
+
+def supabase_client():
+    if not supabase_configured():
+        return None
+    return cached_supabase_client(get_openai_setting("SUPABASE_URL"), supabase_key())
+
+
+def supabase_status() -> tuple[bool, str]:
+    if create_client is None:
+        return False, "未安装 supabase 依赖，当前只能使用本地临时存储。"
+    if not get_openai_setting("SUPABASE_URL"):
+        return False, "未配置 SUPABASE_URL，当前为本地临时存储。"
+    if not supabase_key():
+        return False, "未配置 SUPABASE_SERVICE_ROLE_KEY，当前为本地临时存储。"
+    return True, f"Supabase 持久化已启用，简历桶：{supabase_bucket()}"
+
+
+def records_to_dataframe(records: list[dict[str, object]], column_map: dict[str, str], columns: list[str]) -> pd.DataFrame:
+    rows = []
+    for record in records:
+        rows.append({cn_col: str(record.get(db_col, "") or "") for cn_col, db_col in column_map.items()})
+    df = pd.DataFrame(rows)
+    for column in columns:
+        if column not in df.columns:
+            df[column] = ""
+    return df[columns].fillna("")
+
+
+def dataframe_to_records(df: pd.DataFrame, column_map: dict[str, str]) -> list[dict[str, object]]:
+    prepared = df.copy().fillna("")
+    records = []
+    for row in prepared.to_dict("records"):
+        record = {}
+        for cn_col, db_col in column_map.items():
+            value = row.get(cn_col, "")
+            if cn_col in {"招聘人数", "匹配度评分"}:
+                value = as_int(value)
+            record[db_col] = value
+        records.append(record)
+    return records
+
+
+def load_supabase_table(table_name: str, column_map: dict[str, str], columns: list[str]) -> pd.DataFrame:
+    client = supabase_client()
+    if client is None:
+        return pd.DataFrame(columns=columns)
+    try:
+        response = client.table(table_name).select("*").execute()
+        return records_to_dataframe(response.data or [], column_map, columns)
+    except Exception as exc:
+        st.error(f"Supabase 读取 {table_name} 失败：{exc}")
+        return read_csv(JOBS_FILE if table_name == "jobs" else CANDIDATES_FILE, columns)
+
+
+def replace_supabase_table(table_name: str, df: pd.DataFrame, column_map: dict[str, str], primary_key: str) -> None:
+    client = supabase_client()
+    if client is None:
+        return
+    records = [
+        record
+        for record in dataframe_to_records(df, column_map)
+        if str(record.get(primary_key, "")).strip()
+    ]
+    try:
+        if records:
+            client.table(table_name).upsert(records, on_conflict=primary_key).execute()
+    except Exception as exc:
+        st.error(f"Supabase 保存 {table_name} 失败，未写入本地临时文件：{exc}")
+        raise
+
+
+def supabase_storage_path(job: pd.Series, candidate_id: str, original_name: str) -> str:
+    suffix = Path(original_name).suffix.lower() or ".bin"
+    date_part = datetime.now().strftime("%Y%m%d")
+    job_id = safe_filename(str(job.get("岗位ID", "JOB")))
+    return f"{job_id}/{date_part}/{candidate_id}{suffix}"
+
+
+def persist_resume_file(file_bytes: bytes, original_name: str, job: pd.Series, candidate_id: str, local_path: Path) -> str:
+    if not supabase_configured():
+        return str(local_path.relative_to(ROOT))
+
+    client = supabase_client()
+    if client is None:
+        return str(local_path.relative_to(ROOT))
+    storage_path = supabase_storage_path(job, candidate_id, original_name)
+    content_type = mimetypes.guess_type(original_name)[0] or "application/octet-stream"
+    client.storage.from_(supabase_bucket()).upload(
+        path=storage_path,
+        file=file_bytes,
+        file_options={"content-type": content_type, "upsert": "true"},
+    )
+    return f"supabase://{supabase_bucket()}/{storage_path}"
+
+
+def read_resume_file_bytes(resume_ref: str) -> tuple[bytes | None, str]:
+    resume_ref = str(resume_ref or "").strip()
+    if not resume_ref:
+        return None, ""
+
+    local_path = ROOT / resume_ref
+    if local_path.exists() and local_path.is_file():
+        return local_path.read_bytes(), local_path.name
+
+    if resume_ref.startswith("supabase://"):
+        _, remainder = resume_ref.split("supabase://", 1)
+        bucket, storage_path = remainder.split("/", 1)
+    else:
+        bucket, storage_path = supabase_bucket(), resume_ref
+
+    if supabase_configured():
+        try:
+            data = supabase_client().storage.from_(bucket).download(storage_path)
+            return data, Path(storage_path).name
+        except Exception:
+            return None, Path(storage_path).name
+    return None, Path(resume_ref).name
 
 
 def selected_ai_provider() -> str:
@@ -606,16 +812,16 @@ def build_resume_zip(df: pd.DataFrame) -> tuple[bytes, int]:
             resume_file = str(row.get("简历文件", "")).strip()
             if not resume_file:
                 continue
-            source_path = ROOT / resume_file
-            if not source_path.exists() or not source_path.is_file():
+            file_bytes, source_name = read_resume_file_bytes(resume_file)
+            if not file_bytes:
                 continue
             candidate_name = safe_filename(str(row.get("姓名", "候选人")))
             job_name = safe_filename(str(row.get("岗位名称", "岗位")))
-            archive_name = safe_filename(f"{job_name}_{candidate_name}_{source_path.name}")
+            archive_name = safe_filename(f"{job_name}_{candidate_name}_{source_name}")
             if archive_name in used_names:
-                archive_name = safe_filename(f"{job_name}_{candidate_name}_{count + 1}_{source_path.name}")
+                archive_name = safe_filename(f"{job_name}_{candidate_name}_{count + 1}_{source_name}")
             used_names.add(archive_name)
-            archive.write(source_path, archive_name)
+            archive.writestr(archive_name, file_bytes)
             count += 1
     return buffer.getvalue(), count
 
@@ -810,22 +1016,29 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
         for index, file in enumerate(uploaded_files, start=1):
             saved_name = f"{datetime.now().strftime('%H%M%S')}_{safe_filename(file.name)}"
             target = job_dir / saved_name
-            target.write_bytes(file.getbuffer())
+            file_bytes = file.getvalue()
+            target.write_bytes(file_bytes)
 
             text = extract_resume_text(target)
             candidate_name = extract_candidate_name(text, file.name)
             result = evaluate_resume(text, job)
             timestamp = now_text()
+            candidate_id = make_id("CAN", candidate_name, str(job["岗位ID"]))
+            try:
+                resume_ref = persist_resume_file(file_bytes, file.name, job, candidate_id, target)
+            except Exception as exc:
+                st.error(f"{file.name} 简历持久化保存失败，已跳过该候选人：{exc}")
+                continue
             new_records.append(
                 {
-                    "候选人ID": make_id("CAN", candidate_name, str(job["岗位ID"])),
+                    "候选人ID": candidate_id,
                     "姓名": candidate_name,
                     "岗位ID": job["岗位ID"],
                     "岗位名称": job["岗位名称"],
                     "招聘负责人": job["招聘负责人"],
                     "阶段": "简历筛选",
                     "来源": source.strip() or "批量上传",
-                    "简历文件": str(target.relative_to(ROOT)),
+                    "简历文件": resume_ref,
                     "匹配度评分": str(result["score"]),
                     "推荐结论": result["recommendation"],
                     "核心优势": result["strengths"],
@@ -838,6 +1051,10 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
                 }
             )
             progress.progress(index / len(uploaded_files), text=f"已处理 {index}/{len(uploaded_files)}")
+
+        if not new_records:
+            st.error("本次没有成功保存的候选人记录，请检查 Supabase Storage 配置后重试。")
+            return
 
         updated = pd.concat([candidates, pd.DataFrame(new_records)], ignore_index=True)
         save_candidates(updated)
@@ -861,30 +1078,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             use_container_width=True,
             hide_index=True,
         )
-        archive_path = DATA_DIR / f"resumes_{selected_download_id}.zip"
-        if st.button("打包下载该岗位全部简历", use_container_width=True):
-            temp_dir = DATA_DIR / f"_download_{selected_download_id}"
-            if temp_dir.exists():
-                shutil.rmtree(temp_dir)
-            temp_dir.mkdir(parents=True)
-            for _, row in job_candidates.iterrows():
-                source_path = ROOT / row["简历文件"]
-                if source_path.exists():
-                    target_name = safe_filename(f"{row['姓名']}_{source_path.name}")
-                    shutil.copy2(source_path, temp_dir / target_name)
-            if archive_path.exists():
-                archive_path.unlink()
-            shutil.make_archive(str(archive_path.with_suffix("")), "zip", temp_dir)
-            shutil.rmtree(temp_dir)
-            st.success("简历包已生成，可点击下方按钮下载。")
-        if archive_path.exists():
-            st.download_button(
-                "下载ZIP简历包",
-                data=archive_path.read_bytes(),
-                file_name=archive_path.name,
-                mime="application/zip",
-                use_container_width=True,
-            )
+        download_resume_zip_button("下载该岗位全部简历ZIP", job_candidates, f"resumes_{selected_download_id}.zip")
 
 
 def score_style(score: str) -> str:
@@ -995,11 +1189,15 @@ def main() -> None:
     ensure_storage()
     jobs = load_jobs()
     candidates = load_candidates()
+    persisted, storage_message = supabase_status()
     page = st.sidebar.radio(
         "功能导航",
         ["总览", "岗位需求管理", "简历批量上传与评估", "候选人库"],
     )
-    st.sidebar.caption("数据保存在本地 data 目录，可随时导出 CSV。")
+    if persisted:
+        st.sidebar.success(storage_message)
+    else:
+        st.sidebar.warning(storage_message)
 
     if page == "总览":
         render_overview(jobs, candidates)
