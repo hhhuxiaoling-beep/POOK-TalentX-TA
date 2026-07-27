@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+import textwrap
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -1086,6 +1087,10 @@ def badge_html(label: object, tone: str = "gray") -> str:
     return f'<span class="badge badge-{tone}">{h(label)}</span>'
 
 
+def render_html(content: str) -> None:
+    st.markdown(textwrap.dedent(content).strip(), unsafe_allow_html=True)
+
+
 def tone_for_status(value: object) -> str:
     status = display_text(value, "")
     if status in {"招聘中", "初筛通过", "面试中", "Offer"}:
@@ -1107,21 +1112,20 @@ def render_header(
     tag_html = ""
     if tags:
         tag_html = '<div class="hero-meta">' + "".join(badge_html(label, tone) for label, tone in tags) + "</div>"
-    st.markdown(
+    render_html(
         f"""
         <div class="hero">
           <h1>{h(title)}</h1>
           <p>{h(subtitle)}</p>
           {tag_html}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
 def render_section_title(title: str, caption: str = "", right: str = "") -> None:
     right_html = f"<div>{right}</div>" if right else ""
-    st.markdown(
+    render_html(
         f"""
         <div class="section-title">
           <div>
@@ -1130,26 +1134,24 @@ def render_section_title(title: str, caption: str = "", right: str = "") -> None
           </div>
           {right_html}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
 def render_metric_card(label: str, value: object, note: str) -> None:
-    st.markdown(
+    render_html(
         f"""
         <div class="metric-card">
           <div class="metric-label">{h(label)}</div>
           <div class="metric-value">{h(value)}</div>
           <div class="metric-note">{h(note)}</div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
 def render_empty_state(message: str) -> None:
-    st.markdown(f'<div class="empty-state">{h(message)}</div>', unsafe_allow_html=True)
+    render_html(f'<div class="empty-state">{h(message)}</div>')
 
 
 def render_pipeline(stage_counts: pd.Series) -> None:
@@ -1170,7 +1172,7 @@ def render_pipeline(stage_counts: pd.Series) -> None:
             </div>
             """
         )
-    st.markdown("".join(rows), unsafe_allow_html=True)
+    render_html("".join(rows))
 
 
 def render_distribution_badges(series: pd.Series, ordered_values: list[str]) -> None:
@@ -1181,7 +1183,7 @@ def render_distribution_badges(series: pd.Series, ordered_values: list[str]) -> 
     for value in ordered_values:
         count = int(series.get(value, 0))
         tags.append(badge_html(f"{value} {count}", tone_for_status(value)))
-    st.markdown(f'<div class="badge-row">{"".join(tags)}</div>', unsafe_allow_html=True)
+    render_html(f'<div class="badge-row">{"".join(tags)}</div>')
 
 
 def latest_updated_at(jobs: pd.DataFrame, candidates: pd.DataFrame) -> str:
@@ -1303,7 +1305,7 @@ def render_overview(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
                 </div>
                 """
             )
-        st.markdown(f'<div class="item-list">{"".join(items)}</div>', unsafe_allow_html=True)
+        render_html(f'<div class="item-list">{"".join(items)}</div>')
 
 
 def render_job_management(jobs: pd.DataFrame) -> None:
@@ -1461,7 +1463,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             badge_html(f"已上传 {job_candidate_count} 份", "gray"),
         ]
     )
-    st.markdown(
+    render_html(
         f"""
         <div class="flat-panel">
           <div class="list-item-title">{h(job.get("岗位名称"))}</div>
@@ -1470,8 +1472,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             招聘负责人：{h(job.get("招聘负责人"))} ｜ 业务负责人：{h(job.get("业务负责人"))} ｜ 地点：{h(job.get("工作地点"))} ｜ 薪资：{h(job.get("薪资范围"))} ｜ HC：{h(job.get("招聘人数"))}
           </div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
     with st.expander("查看岗位JD与任职要求", expanded=False):
         st.markdown(f"**岗位JD**\n\n{display_text(job.get('JD'), '暂无岗位JD')}")
@@ -1569,7 +1570,7 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
                 </div>
                 """
             )
-        st.markdown(f'<div class="item-list">{"".join(result_items)}</div>', unsafe_allow_html=True)
+        render_html(f'<div class="item-list">{"".join(result_items)}</div>')
         if len(new_records) > 8:
             st.caption(f"已展示前 8 条，本次共保存 {len(new_records)} 条。")
 
@@ -1693,7 +1694,7 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
             badge_html(row.get("评估方式"), "gray"),
         ]
     )
-    st.markdown(
+    render_html(
         f"""
         <div class="candidate-card">
           <div class="candidate-head">
@@ -1708,8 +1709,7 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
           <div class="compact-text"><b>主要风险：</b>{h(row.get("主要风险"))}</div>
           <div class="compact-text"><b>评估摘要：</b>{h(row.get("评估摘要"))}</div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
     file_bytes, source_name = read_resume_file_bytes(str(row.get("简历文件", "")))
     if file_bytes:
@@ -1755,7 +1755,7 @@ def main() -> None:
     candidates = load_candidates()
     persisted, storage_message = supabase_status()
     st.sidebar.markdown("### AI招聘管理平台")
-    st.sidebar.caption("优沃森招聘运营工作台")
+    st.sidebar.caption("璞康招聘运营工作台")
     page = st.sidebar.radio(
         "功能导航",
         ["总览", "岗位需求管理", "简历批量上传与评估", "候选人库"],
