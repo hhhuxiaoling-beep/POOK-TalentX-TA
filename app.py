@@ -9,7 +9,7 @@ import os
 import re
 import textwrap
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -120,6 +120,8 @@ CANDIDATE_DB_MAP = {
     "上传时间": "uploaded_at",
     "更新时间": "updated_at",
 }
+
+APP_TIMEZONE = timezone(timedelta(hours=8), "Asia/Shanghai")
 
 
 st.set_page_config(page_title="AI招聘管理平台", page_icon="📄", layout="wide")
@@ -424,12 +426,16 @@ def save_candidates(df: pd.DataFrame) -> None:
     save_csv(CANDIDATES_FILE, df, CANDIDATE_COLUMNS)
 
 
+def now_local() -> datetime:
+    return datetime.now(APP_TIMEZONE)
+
+
 def now_text() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return now_local().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def make_id(prefix: str, *parts: str) -> str:
-    raw = "|".join([prefix, *parts, datetime.now().isoformat(timespec="microseconds")])
+    raw = "|".join([prefix, *parts, now_local().isoformat(timespec="microseconds")])
     return f"{prefix}-{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:10]}"
 
 
@@ -774,7 +780,7 @@ def replace_supabase_table(table_name: str, df: pd.DataFrame, column_map: dict[s
 
 def supabase_storage_path(job: pd.Series, candidate_id: str, original_name: str) -> str:
     suffix = Path(original_name).suffix.lower() or ".bin"
-    date_part = datetime.now().strftime("%Y%m%d")
+    date_part = now_local().strftime("%Y%m%d")
     job_id = safe_filename(str(job.get("岗位ID", "JOB")))
     return f"{job_id}/{date_part}/{candidate_id}{suffix}"
 
@@ -1221,7 +1227,7 @@ def merge_edited_rows(original: pd.DataFrame, edited: pd.DataFrame, primary_col:
 def render_overview(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
     render_header(
         tags=[
-            (f"最近更新：{latest_updated_at(jobs, candidates)}", "blue"),
+            (f"最近更新（北京时间）：{latest_updated_at(jobs, candidates)}", "blue"),
             (f"岗位 {len(jobs)}", "gray"),
             (f"候选人 {len(candidates)}", "gray"),
         ]
@@ -1495,13 +1501,13 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
             st.warning("请至少上传一份简历。")
             return
 
-        job_dir = RESUME_DIR / safe_filename(str(job["岗位名称"])) / datetime.now().strftime("%Y%m%d")
+        job_dir = RESUME_DIR / safe_filename(str(job["岗位名称"])) / now_local().strftime("%Y%m%d")
         job_dir.mkdir(parents=True, exist_ok=True)
         new_records = []
         failed_files = []
         progress = st.progress(0, text="正在解析简历并生成评估...")
         for index, file in enumerate(uploaded_files, start=1):
-            saved_name = f"{datetime.now().strftime('%H%M%S')}_{safe_filename(file.name)}"
+            saved_name = f"{now_local().strftime('%H%M%S')}_{safe_filename(file.name)}"
             target = job_dir / saved_name
             file_bytes = file.getvalue()
             target.write_bytes(file_bytes)
@@ -1582,8 +1588,11 @@ def render_resume_upload(jobs: pd.DataFrame, candidates: pd.DataFrame) -> None:
     if job_candidates.empty:
         render_empty_state("该岗位暂无已上传简历。")
     else:
+        download_table = job_candidates[["姓名", "阶段", "匹配度评分", "推荐结论", "简历文件", "上传时间"]].rename(
+            columns={"上传时间": "上传时间（北京时间）"}
+        )
         st.dataframe(
-            job_candidates[["姓名", "阶段", "匹配度评分", "推荐结论", "简历文件", "上传时间"]],
+            download_table,
             use_container_width=True,
             hide_index=True,
             height=table_height(job_candidates, minimum=220, maximum=420),
@@ -1660,6 +1669,7 @@ def render_candidates(candidates: pd.DataFrame, jobs: pd.DataFrame) -> None:
             ]
         ].copy()
         table["匹配度评分"] = pd.to_numeric(table["匹配度评分"], errors="coerce").fillna(0).astype(int)
+        table = table.rename(columns={"上传时间": "上传时间（北京时间）"})
         st.dataframe(
             table,
             use_container_width=True,
